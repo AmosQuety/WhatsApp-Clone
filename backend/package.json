@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "jest test/unit",
     "test:emulator": "firebase emulators:exec --only firestore,auth,storage --project demo-prism \"jest --runInBand\"",
-    "deploy:rules": "firebase deploy --only firestore:rules,firestore:indexes,storage"
+    "deploy:rules": "firebase deploy --only firestore:rules,firestore:indexes,storage",
+    "migrate": "ts-node src/migrate.ts"
   },
   "dependencies": {
     "cors": "^2.8.5",

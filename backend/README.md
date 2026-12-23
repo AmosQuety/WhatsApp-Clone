@@ -12,6 +12,9 @@ does every write to Firestore, and issues Firebase custom tokens so the app can 
 4. `npm run dev` (or `npm run build && npm start`).
 5. Deploy the rules and indexes: `npm run deploy:rules -- --project <your-project-id>`.
 
+6. If the project has chats from the earlier version: `npm run migrate` (dry run), then
+   `npm run migrate -- --apply`. Older chats won't show in the app until this has run.
+
 `GET /health` says whether Firebase is connected. Without the service account every other
 route answers 503.
 

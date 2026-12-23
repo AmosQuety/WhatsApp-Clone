@@ -61,6 +61,14 @@ Deploy the Firestore rules and indexes once per project (they changed in this ve
 cd backend && npx firebase deploy --only firestore:rules,firestore:indexes,storage --project <your-project-id>
 ```
 
+If your Firebase project already has chats from the earlier version, run the migration once
+after deploying the backend (it shows what it would change first):
+
+```bash
+cd backend && npm run migrate            # dry run
+cd backend && npm run migrate -- --apply # write the changes
+```
+
 ### Fully local, no cloud accounts
 
 `e2e/run.sh` starts the Firebase emulators, a mock AuthHub, the backend and the web app,
