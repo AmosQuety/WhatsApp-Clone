@@ -126,3 +126,7 @@ ios/build/
 ios/Pods/
 ios/.symlinks/
 ios/Podfile.lock
+
+# Firebase
+service-account*.json
+.firebase/
