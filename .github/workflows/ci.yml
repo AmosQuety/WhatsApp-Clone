@@ -1,26 +1,78 @@
-name: Antigravity CI
+name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
   pull_request:
-    branches: [ main ]
+    branches: [main]
 
 jobs:
-  backend-test:
+  backend:
+    name: Backend (build, unit + emulator tests)
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: ./backend
-    
     steps:
-    - uses: actions/checkout@v3
-    - name: Use Node.js
-      uses: actions/setup-node@v3
-      with:
-        node-version: '18.x'
-        cache: 'npm'
-        cache-dependency-path: ./backend/package-lock.json
-    - run: npm install
-    - run: npm run build
-    - run: npm test
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.x'
+          cache: 'npm'
+          cache-dependency-path: ./backend/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      # Unit tests plus API and security-rules tests against the Firebase emulators
+      - run: npm run test:emulator
+
+  app:
+    name: App (types, lint, unit tests, web build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.x'
+          cache: 'npm'
+          cache-dependency-path: ./frontend/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test -- --ci
+      - run: npm run build:web
+
+  web-e2e:
+    name: Web app end to end (3 browser users)
+    runs-on: ubuntu-latest
+    needs: [backend, app]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.x'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - run: npm ci
+        working-directory: ./backend
+      - run: npm ci
+        working-directory: ./frontend
+      - run: npm ci && npx playwright install --with-deps chromium
+        working-directory: ./e2e
+      - run: bash e2e/run.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-screenshots
+          path: |
+            e2e/screenshots
+            /tmp/prism-e2e

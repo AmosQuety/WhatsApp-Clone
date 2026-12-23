@@ -1,38 +1,46 @@
 # Project Phases: Prism Messenger
 
-This document outlines the organized roadmap for building **Prism**, a premium messenger with selective visibility.
+Roadmap for **Prism**, a WhatsApp-style messenger with selective visibility (Ghost Mode).
 
-## Phase 1: Authentication & Web Foundation (Week 1)
-- [x] **AuthHub Setup**: Configure local AuthHub URLs.
-- [x] **Backend Middleware**: RS256 JWT verification.
-- [x] **Frontend AuthContext**: Web-compatible `SecureStore` fallback.
-- [x] **Web Optimization**: Ensure responsive "Prism" UI for browsers.
+## Phase 1: Authentication & Web Foundation
+- [x] AuthHub sign-in and registration, with refresh tokens
+- [x] Backend RS256 JWT verification against AuthHub's JWKS
+- [x] Web-compatible secure storage fallback
+- [x] Web version of the app, centred on wide screens
 
-## Phase 2: Core Messaging & Filtering (Week 2)
-- [x] **Firestore Schema**: Define the `messages` collection with the `visibleTo` field.
-- [x] **Message Endpoints**: Implement `POST /groups/:groupId/messages` with visibility logic.
-- [x] **Security Rules**: Write Firestore security rules to enforce selective visibility.
-- [x] **Real-time Subscriptions**: Update frontend to listen for messages with visibility filtering.
+## Phase 2: Core Messaging & Filtering
+- [x] Firestore schema with `visibleTo` on every message
+- [x] Message endpoints with visibility checks
+- [x] Security rules that enforce Ghost Mode and match the app's live queries
+- [x] Live chat list and messages
 
-## Phase 3: Premium UI (Prism Design) (Week 3)
-- [x] **Theme System**: Implement the Glassmorphism design system (UI tokens).
-- [x] **Member Picker**: Create a robust recipient picker for Ghost Messaging.
-- [x] **Message Bubbles**: Design and build modern, floating message bubbles.
-- [x] **Group Management**: Implement sleek group creation and member list views.
-- [x] **Responsive UI**: Ensure cross-platform excellence on Web and Mobile.
+## Phase 3: Premium UI
+- [x] Dark "Prism" theme
+- [x] Ghost Mode recipient picker and labels
+- [x] Message bubbles with replies, reactions, ticks and day separators
+- [x] Group creation, info, members and admins
 
-## Phase 4: Contacts & 1v1 Messaging (Week 4)
-- [x] **1v1 Messaging**: Implement direct chat logic between users.
-- [x] **Contact Discovery**: Add search-based user discovery.
-- [x] **Contacts UI**: Build a dedicated "New Chat" screen with user search.
-- [x] **Unification**: Connect the Home screen to the real messaging engine.
+## Phase 4: Contacts & 1:1 Messaging
+- [x] Direct chats (one per pair)
+- [x] People search by name or email
+- [x] New chat and new group screens
 
-## Phase 5: Polish & Optimization (Week 5)
-- [x] **Animations**: Added smooth transitions and micro-interactions.
-- [x] **Media Support**: Implemented image/file sharing via Firebase Storage.
-- [x] **Performance**: Optimized real-time data fetching and state management.
-- [x] **Final QA**: Verified end-to-end selective visibility and AuthHub flow.
+## Phase 5: WhatsApp features
+- [x] Read receipts, typing indicator, unread badges, last seen
+- [x] Photos (upload through the backend)
+- [x] Delete for everyone, copy
+- [x] Status updates for 24 hours with viewers
+- [x] Call signalling and call history
+- [x] Profile and settings, log out
+- [x] Android push notifications (needs a build with google-services.json)
 
----
-**ALL PHASES COMPLETED!** 🎉
-Prism is now a fully functional, premium messenger with selective visibility.
+## Phase 6: Quality
+- [x] Backend API and security-rules tests on the Firebase emulators
+- [x] App unit tests, type check and lint
+- [x] Web end-to-end test with three users
+- [x] CI for all of the above
+
+## Next
+- [ ] Live audio and video in calls (WebRTC + TURN, needs a development build)
+- [ ] iOS and web push notifications
+- [ ] End-to-end encryption of messages

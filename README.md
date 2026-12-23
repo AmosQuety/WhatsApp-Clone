@@ -1,71 +1,98 @@
-# WhatsApp Clone
+# Prism — a WhatsApp-style messenger with Ghost Mode
 
-This is a full-stack WhatsApp clone featuring real-time messaging, user authentication, and a clean interface designed to feel as premium as the original. 
+Prism is a full-stack WhatsApp clone: one-to-one and group chats, status updates, calls, and
+**Ghost Mode**, which lets you send a message in a chat that only the people you pick can see.
 
-## Project Structure
+It runs on Android, iOS and the web from one Expo app.
 
-This repository is split into two main parts:
-- **`frontend/`**: A React Native application built using Expo and Expo Router. Handles all user-facing interactions.
-- **`backend/`**: A Node.js backend using Express and Firebase to handle user authentication, real-time messaging logistics, and database operations.
+## What it does
 
-## Features
+- **Chats:** direct and group chats that update live, unread badges, day separators,
+  read ticks (blue once everyone has read it), "typing…", replies, reactions, copy,
+  delete for everyone, photos with a full-screen viewer, and older messages as you scroll up.
+- **Ghost Mode:** pick who in the chat sees a message. Everyone else doesn't see it, can't
+  reply to or react to it, and gets no preview or unread badge for it. Enforced on the
+  server *and* in the Firestore rules.
+- **Groups:** create with members, rename, description and photo, add and remove people,
+  make admins, leave (the group always keeps an admin).
+- **Status:** text (on a colour) or photo updates that last 24 hours, visible to people you
+  share a chat with, with a story-style viewer and a list of who viewed yours.
+- **Calls:** voice and video call *signalling*: ringing, answer, decline, cancel, missed after
+  45 seconds, end with a duration, and a call history. Live audio and video are not wired up
+  yet (see "Not done yet").
+- **Profile and settings:** name, about line, photo, "last seen", notifications, log out.
+- **Sign-in** through [AuthHub](https://github.com/AmosQuety/AuthHub), with refresh tokens.
 
-- **User Authentication**: Secure sign-in and registration powered by Firebase Authentication.
-- **Real-Time Messaging**: Synchronized instant chat across multiple clients.
-- **Premium UI Animations**: Smooth micro-interactions taking advantage of `react-native-reanimated`.
-- **Cross-Platform**: Built to work natively on both iOS and Android platforms via Expo.
+## How it fits together
 
-## Getting Started
+```
+Expo app (frontend/)  ──AuthHub token──▶  Express API (backend/)  ──Admin SDK──▶  Firestore + Storage
+        │                                                                          ▲
+        └──────── Firebase custom token ─── live, read-only listeners ─────────────┘
+```
 
-### Prerequisites
+- Every **write** goes through the backend, which checks membership and Ghost Mode visibility.
+- The app **reads** Firestore directly for live updates, signed in with a Firebase custom token
+  the backend issues. `backend/firebase.rules` only allows queries the app actually makes.
+- Photos are uploaded through the backend to Firebase Storage.
 
-You will need the following installed:
-- [Node.js](https://nodejs.org/)
-- [Expo CLI](https://docs.expo.dev/get-started/installation/)
-- [Git](https://git-scm.com/)
-- A [Firebase Project](https://firebase.google.com/)
+## Running it locally
 
-### Installation
+You need Node 20+, an AuthHub instance, and a Firebase project (or the emulators, below).
 
-1. **Clone the repository**:
-   ```bash
-   git clone https://github.com/AmosQuety/WhatsApp-Clone.git
-   cd WhatsApp-Clone
-   ```
+```bash
+# Backend
+cd backend
+npm install
+cp .env.example .env        # fill in AuthHub URLs and your Firebase project
+# put your Firebase service account at backend/service-account.json (never commit it)
+npm run dev
 
-2. **Setup Backend**:
-   Navigate into the backend directory and install dependencies:
-   ```bash
-   cd backend
-   npm install
-   ```
-   *Create a `.env` file by copying the provided `.env.example` and fill in your environment variables.*
+# App
+cd ../frontend
+npm install
+cp .env.example .env        # point EXPO_PUBLIC_* at your machine's LAN IP
+npx expo start              # press w for web, or scan the QR code with Expo Go
+```
 
-3. **Setup Frontend**:
-   Navigate into the frontend directory and install dependencies:
-   ```bash
-   cd ../frontend
-   npm install
-   ```
-   *Ensure you have configured your Firebase settings in `src/config/firebase.ts`.*
+Deploy the Firestore rules and indexes once per project (they changed in this version):
 
-### Running the App
+```bash
+cd backend && npx firebase deploy --only firestore:rules,firestore:indexes,storage --project <your-project-id>
+```
 
-To test it locally, you need to spin up both sides:
+### Fully local, no cloud accounts
 
-- **Backend**:
-  From the `/backend` directory, start the server:
-  ```bash
-  npm run dev
-  ```
+`e2e/run.sh` starts the Firebase emulators, a mock AuthHub, the backend and the web app,
+then signs up three test users in a browser and exercises every feature (16 checks):
 
-- **Frontend**:
-  From the `/frontend` directory, start the Expo app:
-  ```bash
-  npx expo start
-  ```
-  *Use the Expo Go app on your physical device, or run it through an iOS Simulator/Android Emulator to test the frontend application.*
+```bash
+(cd backend && npm install) && (cd frontend && npm install) && (cd e2e && npm install && npx playwright install chromium)
+bash e2e/run.sh                     # run the browser checks
+E2E_SERVE_ONLY=1 bash e2e/run.sh    # or just start everything and open http://localhost:8081
+```
 
-## Licensing
+## Tests
 
-MIT License
+| Where | Command | What it covers |
+| --- | --- | --- |
+| `backend/` | `npm test` | Ghost Mode, call states, file names and other pure logic |
+| `backend/` | `npm run test:emulator` | Every API route and the Firestore security rules, on the emulators |
+| `frontend/` | `npm test` | Read ticks, reactions, typing labels, dates and times |
+| `e2e/` | `bash e2e/run.sh` | The web app end to end with three users |
+
+CI (`.github/workflows/ci.yml`) runs all four on every pull request.
+
+## Not done yet
+
+- **Live audio and video in calls.** Ringing and call history work; the media needs
+  WebRTC (`react-native-webrtc` plus a TURN server) and a development build, since Expo Go
+  can't load it.
+- **Push notifications** work on Android builds that include `google-services.json`. Expo Go,
+  iOS (needs APNs set up in Firebase) and the web don't get pushes yet.
+- **End-to-end encryption.** There is an endpoint to store a public key, but messages are not
+  encrypted yet.
+
+## License
+
+MIT
