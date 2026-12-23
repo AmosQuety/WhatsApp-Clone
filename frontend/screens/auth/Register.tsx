@@ -35,7 +35,7 @@ const Register = () => {
 
     setLoading(true);
     try {
-      await register(name.trim(), email.trim(), password.trim());
+      await register(name.trim(), email.trim(), password);
     } catch (error: any) {
       console.log('Full Registration Error Object:', error);
       let errorMessage = error.response?.data?.error || error.response?.data?.message || 'Check your details and try again';

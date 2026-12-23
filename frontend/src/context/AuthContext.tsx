@@ -1,9 +1,12 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
-import { AuthStorage } from '../utils/storage';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
+import { onAuthStateChanged, signInWithCustomToken, signOut } from 'firebase/auth';
+import { AuthStorage } from '../utils/storage';
 import { AUTH_HUB_CONFIG } from '../config/auth';
-import { getFirebaseAuth } from '../config/firebase'; // ✅ Use getter for lazy initialization
-import { signInWithCustomToken } from 'firebase/auth'; // ✅ correct import (not /react-native)
+import { getFirebaseAuth } from '../config/firebase';
+import apiClient, { readTokens, refreshAccessToken, setSessionExpiredHandler } from '../utils/apiClient';
+import { api, Profile } from '../api';
+import { isPushEnabled, registerForPush, unregisterPush } from '../lib/push';
 
 interface User {
   id: string;
@@ -13,141 +16,168 @@ interface User {
 
 interface AuthContextType {
   user: User | null;
+  /** The editable profile kept by the Prism backend (name, about, photo). */
+  profile: Profile | null;
   loading: boolean;
+  /** True once Firestore live updates are signed in for this user. */
+  firebaseReady: boolean;
   login: (email: string, password: string) => Promise<void>;
   register: (name: string, email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  refreshProfile: () => Promise<void>;
+  setProfile: (p: Profile) => void;
 }
 
 const AuthContext = createContext<AuthContextType>({
   user: null,
+  profile: null,
   loading: true,
-  login: async () => { },
-  register: async () => { },
-  logout: async () => { },
+  firebaseReady: false,
+  login: async () => {},
+  register: async () => {},
+  logout: async () => {},
+  refreshProfile: async () => {},
+  setProfile: () => {},
 });
+
+function normalizeUser(data: any, fallbackEmail = ''): User | null {
+  const u = data?.user || data?.userData || data;
+  const id = u?.id || u?.sub || u?.userId || u?.uid;
+  if (!id) return null;
+  return { id: String(id), email: u.email || fallbackEmail, name: u.name };
+}
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
+  const [firebaseUid, setFirebaseUid] = useState<string | null>(null);
+  const userRef = useRef<User | null>(null);
+  userRef.current = user;
 
-  const syncFirebase = async (authToken: string) => {
+  // Firestore listeners only work once Firebase Auth is signed in as the same person.
+  useEffect(() => onAuthStateChanged(getFirebaseAuth(), (fbUser: any) => setFirebaseUid(fbUser?.uid ?? null)), []);
+
+  const clearLocal = useCallback(async () => {
+    await AuthStorage.deleteItem('accessToken');
+    await AuthStorage.deleteItem('refreshToken');
     try {
-      const response = await axios.get(
-        `${AUTH_HUB_CONFIG.WHATSAPP_BACKEND_URL}/auth/firebase-token`,
-        { headers: { Authorization: `Bearer ${authToken}` } }
-      );
-      const { customToken } = response.data;
-      await signInWithCustomToken(getFirebaseAuth(), customToken); // ✅ Use lazy initialized auth
-      console.log('Firebase synced successfully');
+      await signOut(getFirebaseAuth());
+    } catch {
+      // already signed out
+    }
+    setUser(null);
+    setProfile(null);
+  }, []);
+
+  useEffect(() => {
+    setSessionExpiredHandler(() => {
+      if (userRef.current) void clearLocal();
+    });
+    return () => setSessionExpiredHandler(null);
+  }, [clearLocal]);
+
+  const refreshProfile = useCallback(async () => {
+    try {
+      setProfile(await api.me());
+    } catch (e) {
+      console.log('Could not load profile:', (e as Error).message);
+    }
+  }, []);
+
+  /** After AuthHub sign-in: Firebase custom token, profile, push. */
+  const afterSignIn = useCallback(async () => {
+    try {
+      const { data } = await apiClient.get('/auth/firebase-token');
+      await signInWithCustomToken(getFirebaseAuth(), data.customToken);
     } catch (error) {
       console.error('Failed to sync Firebase:', error);
     }
-  };
+    await refreshProfile();
+    if (await isPushEnabled()) void registerForPush();
+  }, [refreshProfile]);
 
-  const loadUser = async () => {
-    try {
-      const token = await AuthStorage.getItem('accessToken');
-      if (token) {
-        // ✅ Fix: attach token to axios BEFORE making the /me request
-        axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
-
-        const response = await axios.get(AUTH_HUB_CONFIG.ME_URL, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        setUser(response.data.user);
-
-        // Sync Firebase after user is loaded
-        await syncFirebase(token);
-      }
-    } catch (error) {
-      console.error('Failed to load user:', error);
-      // Clear stale token if unauthorized
-      const axiosError = error as { response?: { status?: number } };
-      if (axiosError?.response?.status === 401) {
-        await AuthStorage.deleteItem('accessToken');
-        await AuthStorage.deleteItem('refreshToken');
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
+  const fetchMe = async (token: string) =>
+    axios.get(AUTH_HUB_CONFIG.ME_URL, { headers: { Authorization: `Bearer ${token}` } });
 
   useEffect(() => {
-    loadUser();
-  }, []);
+    (async () => {
+      try {
+        let token = await AuthStorage.getItem('accessToken');
+        if (!token) return;
+        let res;
+        try {
+          res = await fetchMe(token);
+        } catch (error: any) {
+          if (error?.response?.status !== 401) throw error;
+          token = await refreshAccessToken();
+          if (!token) {
+            await clearLocal();
+            return;
+          }
+          res = await fetchMe(token);
+        }
+        const u = normalizeUser(res.data);
+        if (!u) throw new Error('AuthHub /me returned no user id');
+        setUser(u);
+        await afterSignIn();
+      } catch (error) {
+        console.error('Failed to restore session:', error);
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, [afterSignIn, clearLocal]);
 
   const login = async (email: string, password: string) => {
-    try {
-      console.log(`Login attempt: ${AUTH_HUB_CONFIG.LOGIN_URL}`, { email });
-      const response = await axios.post(AUTH_HUB_CONFIG.LOGIN_URL, {
-        email,
-        password,
-        client_id: AUTH_HUB_CONFIG.CLIENT_ID,  // ← scopes login to WhatsApp Copy's tenant
-      });
-      console.log('Login successful response:', JSON.stringify(response.data));
-      const data = response.data;
+    const response = await axios.post(AUTH_HUB_CONFIG.LOGIN_URL, {
+      email,
+      password,
+      client_id: AUTH_HUB_CONFIG.CLIENT_ID, // keeps users in WhatsApp Copy's tenant
+    });
+    const { accessToken, refreshToken } = readTokens(response.data);
+    if (!accessToken) throw new Error('No access token in login response');
 
-      // Handle both camelCase and snake_case field names from AuthHub
-      const accessToken = data.accessToken || data.access_token || data.token;
-      const refreshToken = data.refreshToken || data.refresh_token || '';
-      const userData = data.user || data.userData || { id: data.id, email, name: data.name };
+    await AuthStorage.setItem('accessToken', String(accessToken));
+    if (refreshToken) await AuthStorage.setItem('refreshToken', String(refreshToken));
 
-      if (!accessToken) throw new Error('No access token in login response');
-
-      // ✅ Fix: store token and attach to axios BEFORE syncing Firebase
-      await AuthStorage.setItem('accessToken', String(accessToken));
-      if (refreshToken) await AuthStorage.setItem('refreshToken', String(refreshToken));
-      axios.defaults.headers.common['Authorization'] = `Bearer ${accessToken}`;
-
-      setUser(userData);
-
-      // Sync Firebase last, after token is ready
-      await syncFirebase(accessToken);
-    } catch (error: any) {
-      console.error('Login failed details:', {
-        status: error.response?.status,
-        data: error.response?.data,
-        message: error.message
-      });
-      throw error;
-    }
+    let u = normalizeUser(response.data, email);
+    if (!u) u = normalizeUser((await fetchMe(String(accessToken))).data, email);
+    if (!u) throw new Error('AuthHub did not return a user');
+    setUser(u);
+    await afterSignIn();
   };
 
   const register = async (name: string, email: string, password: string) => {
-    try {
-      const url = `${AUTH_HUB_CONFIG.BASE_URL}${AUTH_HUB_CONFIG.API_PREFIX}/auth/register`;
-      console.log(`Registration attempt: ${url}`, { name, email });
-      const response = await axios.post(url, {
-        name,
-        email,
-        password,
-        client_id: AUTH_HUB_CONFIG.CLIENT_ID,  // ← stamps tenant_id on the new user
-      });
-      console.log('Register successful response:', JSON.stringify(response.data));
-
-      // Register only returns { message, userId } — auto-login to get the token
-      await login(email, password);
-    } catch (error: any) {
-      console.error('Registration failed details:', {
-        status: error.response?.status,
-        data: error.response?.data,
-        message: error.message
-      });
-      throw error;
-    }
+    // Register returns { message, userId } only, so sign in straight after.
+    await axios.post(AUTH_HUB_CONFIG.REGISTER_URL, {
+      name,
+      email,
+      password,
+      client_id: AUTH_HUB_CONFIG.CLIENT_ID,
+    });
+    await login(email, password);
   };
 
   const logout = async () => {
-    await AuthStorage.deleteItem('accessToken');
-    await AuthStorage.deleteItem('refreshToken');
-    // ✅ Clear the axios default header on logout
-    delete axios.defaults.headers.common['Authorization'];
-    setUser(null);
+    await unregisterPush();
+    await clearLocal();
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        profile,
+        loading,
+        firebaseReady: !!user && firebaseUid === user.id,
+        login,
+        register,
+        logout,
+        refreshProfile,
+        setProfile,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

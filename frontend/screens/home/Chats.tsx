@@ -1,42 +1,36 @@
-import React, { useState } from 'react';
-import { 
-  View, 
-  Text, 
-  FlatList, 
-  TouchableOpacity, 
-  StyleSheet, 
-  ActivityIndicator,
-  Modal,
-  TextInput
-} from 'react-native';
-import { useChat } from '../../src/context/ChatContext';
+import React, { useMemo } from 'react';
+import { ActivityIndicator, FlatList, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Theme } from '../../src/constants/Theme';
 import { Ionicons } from '@expo/vector-icons';
+import { useChat } from '../../src/context/ChatContext';
+import { useAuth } from '../../src/context/AuthContext';
+import { Theme } from '../../src/constants/Theme';
+import { Avatar } from '../../src/components/Avatar';
+import { Fab } from '../../src/components/Fab';
+import { EmptyState } from '../../src/components/EmptyState';
+import { formatChatTime } from '../../src/lib/time';
+import type { ChatSummary } from '../../src/api';
 
-export default function Chats() {
-  const { groups, loadingGroups, createGroup } = useChat();
-  const [isModalVisible, setIsModalVisible] = useState(false);
-  const [newGroupName, setNewGroupName] = useState('');
-  const [isCreating, setIsCreating] = useState(false);
+function preview(chat: ChatSummary, myUid: string) {
+  const last = chat.lastMessage;
+  if (!last?.text) return chat.type === 'direct' ? 'Say hi 👋' : 'No messages yet';
+  if (last.type === 'system' || last.type === 'deleted') return last.text;
+  if (last.senderId === myUid) return `You: ${last.text}`;
+  if (chat.type === 'group' && last.senderName) return `${last.senderName.split(' ')[0]}: ${last.text}`;
+  return last.text;
+}
+
+export default function Chats({ search = '' }: { search?: string }) {
+  const { chats, loadingChats } = useChat();
+  const { user } = useAuth();
   const router = useRouter();
 
-  const handleCreateGroup = async () => {
-    if (!newGroupName.trim()) return;
-    setIsCreating(true);
-    try {
-      const groupId = await createGroup(newGroupName);
-      setIsModalVisible(false);
-      setNewGroupName('');
-      router.push(`/chat/${groupId}` as any);
-    } catch (error) {
-      console.error('Failed to create group:', error);
-    } finally {
-      setIsCreating(false);
-    }
-  };
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return q ? chats.filter((c) => c.name.toLowerCase().includes(q)) : chats;
+  }, [chats, search]);
 
-  if (loadingGroups) {
+  if (loadingChats) {
     return (
       <View style={styles.center}>
         <ActivityIndicator size="large" color={Theme.colors.primary} />
@@ -47,229 +41,88 @@ export default function Chats() {
   return (
     <View style={styles.container}>
       <FlatList
-        data={groups}
+        data={filtered}
         keyExtractor={(item) => item.id}
+        contentContainerStyle={filtered.length ? { paddingBottom: 100 } : { flexGrow: 1 }}
         renderItem={({ item }) => {
-          const isDirect = item.type === 'direct';
-          let displayName = item.name;
-          
-          if (isDirect && item.participantUids) {
-            // In a real app, we'd fetch the other participant's name
-            // For now, the group name is already "Chat with [Name]"
-            // But we can strip the prefix if we want a cleaner look
-            displayName = item.name.replace('Chat with ', '');
-          }
-
+          const unread = item.unreadCount > 0;
           return (
-            <TouchableOpacity 
-              style={styles.groupItem}
-              onPress={() => router.push(`/chat/${item.id}` as any)}
+            <TouchableOpacity
+              style={styles.row}
+              onPress={() => router.push({ pathname: '/chat/[id]', params: { id: item.id } })}
+              accessibilityLabel={`Chat with ${item.name}`}
             >
-              <View style={styles.avatar}>
-                <Text style={styles.avatarText}>{displayName[0].toUpperCase()}</Text>
-                {isDirect && <View style={styles.directBadge} />}
+              <Avatar
+                name={item.name}
+                uri={item.avatarUrl}
+                size={52}
+                icon={item.type === 'group' && !item.avatarUrl ? <Ionicons name="people" size={24} color={Theme.colors.primary} /> : undefined}
+              />
+              <View style={styles.body}>
+                <View style={styles.line}>
+                  <Text style={styles.name} numberOfLines={1}>
+                    {item.name}
+                  </Text>
+                  <Text style={[styles.time, unread && styles.timeUnread]}>
+                    {formatChatTime(item.lastMessage?.createdAt || item.updatedAt)}
+                  </Text>
+                </View>
+                <View style={styles.line}>
+                  <Text style={[styles.preview, unread && styles.previewUnread]} numberOfLines={1}>
+                    {preview(item, user?.id || '')}
+                  </Text>
+                  {unread && (
+                    <View style={styles.badge}>
+                      <Text style={styles.badgeText}>{item.unreadCount > 99 ? '99+' : item.unreadCount}</Text>
+                    </View>
+                  )}
+                </View>
               </View>
-              <View style={styles.content}>
-                <Text style={styles.name}>{displayName}</Text>
-                <Text style={styles.lastMessage} numberOfLines={1}>
-                  {item.lastMessage?.text || (isDirect ? 'Start a conversation' : 'No messages yet')}
-                </Text>
-              </View>
-              <Text style={styles.time}>
-                {item.lastMessage?.createdAt ? new Date(item.lastMessage.createdAt.seconds * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}
-              </Text>
             </TouchableOpacity>
           );
         }}
         ListEmptyComponent={
-          <View style={styles.center}>
-            <Text style={styles.emptyText}>No chats found. Create or join a group to start messaging!</Text>
-          </View>
+          search ? (
+            <EmptyState icon="search" title="No chats match" body={`Nothing called "${search}".`} />
+          ) : (
+            <EmptyState
+              icon="chatbubbles-outline"
+              title="No chats yet"
+              body="Tap the button below to find someone or start a group."
+            />
+          )
         }
       />
-
-      <TouchableOpacity 
-        style={styles.fab} 
-        onPress={() => router.push('/contacts')}
-      >
-        <Ionicons name="chatbubble-ellipses" size={28} color="#fff" />
-      </TouchableOpacity>
-
-      <Modal
-        visible={isModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setIsModalVisible(false)}
-      >
-        <TouchableOpacity 
-          style={styles.modalOverlay} 
-          activeOpacity={1} 
-          onPress={() => setIsModalVisible(false)}
-        >
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Create New Group</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="Group Name"
-              placeholderTextColor={Theme.colors.text.muted}
-              value={newGroupName}
-              onChangeText={setNewGroupName}
-              autoFocus
-            />
-            <View style={styles.modalButtons}>
-              <TouchableOpacity 
-                style={[styles.button, styles.cancelButton]} 
-                onPress={() => setIsModalVisible(false)}
-              >
-                <Text style={styles.buttonText}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity 
-                style={[styles.button, styles.createButton]} 
-                onPress={handleCreateGroup}
-                disabled={isCreating || !newGroupName.trim()}
-              >
-                {isCreating ? (
-                  <ActivityIndicator color="#fff" />
-                ) : (
-                  <Text style={styles.buttonText}>Create</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          </View>
-        </TouchableOpacity>
-      </Modal>
+      <Fab icon="chatbubble-ellipses" label="New chat" onPress={() => router.push('/contacts')} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  container: { flex: 1, backgroundColor: Theme.colors.background },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  row: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 11, gap: 14 },
+  body: {
     flex: 1,
-    backgroundColor: Theme.colors.background,
-  },
-  center: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
-  },
-  groupItem: {
-    flexDirection: 'row',
-    padding: 15,
-    borderBottomWidth: 0.5,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: Theme.colors.border,
-    alignItems: 'center',
+    paddingBottom: 11,
+    gap: 4,
   },
-  avatar: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    backgroundColor: Theme.colors.surface,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: Theme.colors.border,
-  },
-  avatarText: {
-    color: Theme.colors.primary,
-    fontSize: 22,
-    fontWeight: 'bold',
-  },
-  directBadge: {
-    position: 'absolute',
-    bottom: 0,
-    right: 0,
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    backgroundColor: Theme.colors.status.online,
-    borderWidth: 2,
-    borderColor: Theme.colors.background,
-  },
-  content: {
-    flex: 1,
-    marginLeft: Theme.spacing.md,
-  },
-  name: {
-    color: Theme.colors.text.primary,
-    fontSize: 17,
-    fontWeight: '600',
-  },
-  lastMessage: {
-    color: Theme.colors.text.secondary,
-    fontSize: 14,
-    marginTop: 4,
-  },
-  time: {
-    color: Theme.colors.text.muted,
-    fontSize: 12,
-  },
-  emptyText: {
-    color: Theme.colors.text.secondary,
-    textAlign: 'center',
-    fontSize: 16,
-  },
-  fab: {
-    position: 'absolute',
-    bottom: 30,
-    right: 30,
-    width: 60,
-    height: 60,
-    borderRadius: 30,
+  line: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  name: { flex: 1, color: Theme.colors.text.primary, fontSize: 16, fontWeight: '600' },
+  time: { color: Theme.colors.text.muted, fontSize: 12 },
+  timeUnread: { color: Theme.colors.primary, fontWeight: '700' },
+  preview: { flex: 1, color: Theme.colors.text.secondary, fontSize: 14 },
+  previewUnread: { color: Theme.colors.text.primary },
+  badge: {
+    minWidth: 22,
+    height: 22,
+    paddingHorizontal: 6,
+    borderRadius: 11,
     backgroundColor: Theme.colors.primary,
-    justifyContent: 'center',
     alignItems: 'center',
-    ...Theme.shadows.md,
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.8)',
     justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
   },
-  modalContent: {
-    width: '100%',
-    backgroundColor: Theme.colors.surfaceDeep,
-    borderRadius: Theme.borderRadius.lg,
-    padding: Theme.spacing.lg,
-    borderWidth: 1,
-    borderColor: Theme.colors.border,
-  },
-  modalTitle: {
-    color: Theme.colors.text.primary,
-    fontSize: 20,
-    fontWeight: 'bold',
-    marginBottom: Theme.spacing.lg,
-  },
-  input: {
-    backgroundColor: Theme.colors.background,
-    color: Theme.colors.text.primary,
-    borderRadius: Theme.borderRadius.md,
-    padding: Theme.spacing.md,
-    fontSize: 16,
-    borderWidth: 1,
-    borderColor: Theme.colors.border,
-    marginBottom: Theme.spacing.lg,
-  },
-  modalButtons: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-  },
-  button: {
-    paddingVertical: Theme.spacing.md,
-    paddingHorizontal: Theme.spacing.lg,
-    borderRadius: Theme.borderRadius.md,
-    marginLeft: Theme.spacing.md,
-  },
-  cancelButton: {
-    backgroundColor: Theme.colors.border,
-  },
-  createButton: {
-    backgroundColor: Theme.colors.primary,
-  },
-  buttonText: {
-    color: '#fff',
-    fontWeight: '700',
-  },
+  badgeText: { color: '#0f172a', fontSize: 12, fontWeight: '800' },
 });

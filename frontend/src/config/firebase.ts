@@ -15,6 +15,7 @@ const firebaseConfig = {
 // Initialize Firebase App eagerly
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 
+/* eslint-disable @typescript-eslint/no-require-imports -- the auth module must be loaded per platform at runtime */
 let _auth: any = null;
 
 export function getFirebaseAuth() {
@@ -32,7 +33,7 @@ export function getFirebaseAuth() {
         _auth = initializeAuth(app, {
           persistence: getReactNativePersistence(AsyncStorage),
         });
-      } catch (e: any) {
+      } catch {
         // Fallback for fast refresh
         const { getAuth } = require('@firebase/auth');
         _auth = getAuth(app);
@@ -41,6 +42,7 @@ export function getFirebaseAuth() {
   }
   return _auth;
 }
+/* eslint-enable @typescript-eslint/no-require-imports */
 
 // Named exports for other services
 export const db = getFirestore(app);

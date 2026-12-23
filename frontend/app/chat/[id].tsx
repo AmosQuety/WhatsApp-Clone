@@ -1,149 +1,191 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { 
-  View, 
-  Text, 
-  StyleSheet, 
-  FlatList, 
-  TextInput, 
-  TouchableOpacity, 
-  KeyboardAvoidingView, 
-  Platform,
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
   ActivityIndicator,
-  Switch,
+  FlatList,
+  KeyboardAvoidingView,
   Modal,
-  Alert
+  Platform,
+  Pressable,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useChat } from '../../src/context/ChatContext';
-import { useAuth } from '../../src/context/AuthContext';
-import { Ionicons } from '@expo/vector-icons';
-import { Theme } from '../../src/constants/Theme';
-import Animated, { FadeInDown, Layout } from 'react-native-reanimated';
-import * as ImagePicker from 'expo-image-picker';
-import * as Haptics from 'expo-haptics';
-import { Image } from 'expo-image';
-import axios from 'axios';
-import { AUTH_HUB_CONFIG } from '../../src/config/auth';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useQuery } from '@tanstack/react-query';
+import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
+import * as Haptics from 'expo-haptics';
+import * as Clipboard from 'expo-clipboard';
+import { Theme } from '../../src/constants/Theme';
+import { useAuth } from '../../src/context/AuthContext';
+import { useChat } from '../../src/context/ChatContext';
+import { useStartCall } from '../../src/context/CallContext';
+import { useChatRoom } from '../../src/hooks/useChatRoom';
+import { api } from '../../src/api';
+import { ScreenHeader, HeaderButton } from '../../src/components/ScreenHeader';
+import { Avatar } from '../../src/components/Avatar';
+import { MessageBubble } from '../../src/components/MessageBubble';
+import { ChatRow, Message, QUICK_REACTIONS, buildChatRows, receiptFor, typingLabel } from '../../src/lib/chat';
+import { formatDayLabel, formatLastSeen } from '../../src/lib/time';
+import { pickImage } from '../../src/lib/pickImage';
+import { confirm, notify } from '../../src/lib/confirm';
+import { errorMessage } from '../../src/utils/apiClient';
 
 export default function ChatRoom() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { messages, loadingMessages, setActiveGroupId, sendMessage, groups, getGroupMembers } = useChat();
-  const { user } = useAuth();
-  const [inputText, setInputText] = useState('');
-  const [isGhostMode, setIsGhostMode] = useState(false);
-  const [isPickerVisible, setIsPickerVisible] = useState(false);
-  const [groupMembers, setGroupMembers] = useState<{uid: string, name: string}[]>([]);
-  const [selectedRecipients, setSelectedRecipients] = useState<string[]>([]);
-  const [uploading, setUploading] = useState(false);
-  const flatListRef = useRef<FlatList>(null);
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { user } = useAuth();
+  const myUid = user?.id || '';
+  const { chatById } = useChat();
+  const startCall = useStartCall();
+  const chat = chatById(id);
+  const room = useChatRoom(id);
 
-  const group = groups.find(g => g.id === id);
+  const [text, setText] = useState('');
+  const [replyTo, setReplyTo] = useState<Message | null>(null);
+  const [ghostOn, setGhostOn] = useState(false);
+  const [ghostPicker, setGhostPicker] = useState(false);
+  const [recipients, setRecipients] = useState<string[]>([]);
+  const [actionsFor, setActionsFor] = useState<Message | null>(null);
+  const [viewer, setViewer] = useState<string | null>(null);
+  const inputRef = useRef<TextInput>(null);
 
+  // Names (and roles) of everyone in the chat.
+  const { data: memberProfiles = [] } = useQuery({
+    queryKey: ['members', id],
+    queryFn: () => api.members(id),
+    enabled: !!id,
+    refetchInterval: 60000,
+  });
+  const names = useMemo(() => Object.fromEntries(memberProfiles.map((m) => [m.uid, m.name])), [memberProfiles]);
+
+  // The other person, for "last seen".
+  const otherUid = chat?.otherUid;
+  const { data: other } = useQuery({
+    queryKey: ['user', otherUid],
+    queryFn: () => api.user(otherUid!),
+    enabled: !!otherUid,
+    refetchInterval: 60000,
+  });
+
+  const isGroup = chat?.type === 'group';
+  const typing = typingLabel(room.typing, myUid, isGroup);
+  const subtitle =
+    typing ||
+    (isGroup
+      ? memberProfiles
+          .map((m) => (m.uid === myUid ? 'You' : m.name.split(' ')[0]))
+          .sort((a, b) => (a === 'You' ? 1 : b === 'You' ? -1 : a.localeCompare(b)))
+          .join(', ')
+      : other
+        ? formatLastSeen(other.lastSeen)
+        : null);
+
+  // Mark as read when opened and whenever someone else's message arrives.
+  const lastOtherId = [...room.messages].reverse().find((m) => m.senderId !== myUid && !m.pending)?.id;
   useEffect(() => {
-    setActiveGroupId(id);
-    loadMembers();
-    return () => setActiveGroupId(null);
-  }, [id]);
+    if (!id || !myUid) return;
+    const timer = setTimeout(() => api.markRead(id).catch(() => {}), 400);
+    return () => clearTimeout(timer);
+  }, [id, myUid, lastOtherId]);
 
-  const loadMembers = async () => {
-    if (!id) return;
-    const members = await getGroupMembers(id);
-    setGroupMembers(members);
+  // Rows for an inverted list: newest at the bottom, separators above each day.
+  const rows = useMemo(() => buildChatRows(room.messages).reverse(), [room.messages]);
+
+  const visibleTo = ghostOn && recipients.length ? recipients : undefined;
+
+  const handleSend = async () => {
+    const body = text.trim();
+    if (!body) return;
+    setText('');
+    const reply = replyTo;
+    setReplyTo(null);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    await room.send({ text: body, visibleTo, replyTo: reply });
   };
 
-  const handleGhostToggle = (value: boolean) => {
-    setIsGhostMode(value);
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    if (value) {
-      setIsPickerVisible(true);
-    } else {
-      setSelectedRecipients([]);
+  const handlePhoto = async () => {
+    const picked = await pickImage();
+    if (!picked || !id) return;
+    const caption = text.trim();
+    setText('');
+    const reply = replyTo;
+    setReplyTo(null);
+    await room.send({
+      type: 'image',
+      text: caption,
+      localUri: picked.uri,
+      upload: () => api.upload(picked.uri, { purpose: 'chat', groupId: id, mimeType: picked.mimeType, fileName: picked.fileName }),
+      visibleTo,
+      replyTo: reply,
+    });
+  };
+
+  const toggleGhost = (on: boolean) => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    setGhostOn(on);
+    if (on) setGhostPicker(true);
+    else setRecipients([]);
+  };
+
+  const react = async (m: Message, emoji: string) => {
+    setActionsFor(null);
+    const current = m.reactions?.[myUid];
+    try {
+      await api.react(id, m.id, current === emoji ? null : emoji);
+    } catch (e) {
+      notify("Couldn't react", errorMessage(e));
     }
   };
 
-  const toggleRecipient = (uid: string) => {
-    setSelectedRecipients(prev => 
-      prev.includes(uid) ? prev.filter(tid => tid !== uid) : [...prev, uid]
+  const remove = async (m: Message) => {
+    setActionsFor(null);
+    if (!(await confirm('Delete for everyone?', 'Everyone in this chat will see "This message was deleted".', 'Delete', true))) return;
+    try {
+      await api.deleteMessage(id, m.id);
+    } catch (e) {
+      notify("Couldn't delete", errorMessage(e));
+    }
+  };
+
+  const onFailed = async (m: Message) => {
+    if (await confirm('Message not sent', 'Try sending it again?', 'Retry')) room.retry(m.id);
+    else room.discard(m.id);
+  };
+
+  const renderRow = ({ item }: { item: ChatRow }) => {
+    if (item.kind === 'day') {
+      return (
+        <View style={styles.day}>
+          <Text style={styles.dayText}>{formatDayLabel(item.at)}</Text>
+        </View>
+      );
+    }
+    const m = item.message;
+    const mine = m.senderId === myUid;
+    return (
+      <MessageBubble
+        message={m}
+        mine={mine}
+        showName={item.showName}
+        isGroup={isGroup}
+        myUid={myUid}
+        receipt={mine ? receiptFor(m, room.members, myUid) : 'sent'}
+        names={names}
+        onLongPress={setActionsFor}
+        onPressImage={setViewer}
+        onPressReaction={react}
+        onPressFailed={onFailed}
+      />
     );
   };
 
-  const handleSend = async () => {
-    if (!inputText.trim()) return;
-    
-    const visibleTo = isGhostMode 
-      ? (selectedRecipients.length > 0 ? selectedRecipients : [user!.id]) 
-      : ['ALL'];
-    
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      await sendMessage(inputText, visibleTo);
-      setInputText('');
-    } catch (error) {
-      console.error('Failed to send message:', error);
-    }
-  };
-
-  const handlePickImage = async () => {
-    const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    
-    if (permissionResult.granted === false) {
-      Alert.alert("Permission Required", "Allow Prism to access your photos.");
-      return;
-    }
-
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      allowsEditing: true,
-      quality: 0.8,
-    });
-
-    if (!result.canceled && result.assets && result.assets.length > 0) {
-      uploadMedia(result.assets[0].uri);
-    }
-  };
-
-  const uploadMedia = async (uri: string) => {
-    setUploading(true);
-    try {
-      const formData = new FormData();
-      const filename = uri.split('/').pop() || 'image.jpg';
-      const match = /\.(\w+)$/.exec(filename);
-      const type = match ? `image/${match[1]}` : `image/jpeg`;
-
-      if (Platform.OS === 'web') {
-        const response = await fetch(uri);
-        const blob = await response.blob();
-        formData.append('file', blob, filename);
-      } else {
-        // @ts-ignore
-        formData.append('file', { uri, name: filename, type });
-      }
-
-      formData.append('groupId', id || '');
-
-      const response = await axios.post(`${AUTH_HUB_CONFIG.WHATSAPP_BACKEND_URL}/media/upload`, formData, {
-        headers: {
-          'Content-Type': 'multipart/form-data',
-        },
-      });
-
-      const visibleTo = isGhostMode 
-        ? (selectedRecipients.length > 0 ? selectedRecipients : [user!.id]) 
-        : ['ALL'];
-
-      await sendMessage('', visibleTo, 'image', response.data.url);
-    } catch (error) {
-      console.error('Upload failed:', error);
-      Alert.alert("Upload Error", "Failed to upload image. Please try again.");
-    } finally {
-      setUploading(false);
-    }
-  };
-
-  if (loadingMessages && messages.length === 0) {
+  if (!chat && room.loading) {
     return (
       <View style={styles.center}>
         <ActivityIndicator size="large" color={Theme.colors.primary} />
@@ -151,384 +193,281 @@ export default function ChatRoom() {
     );
   }
 
+  const title = chat?.name || 'Chat';
+
   return (
-    <KeyboardAvoidingView 
-      style={styles.container} 
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={90}
-    >
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()}>
-          <Ionicons name="arrow-back" size={24} color={Theme.colors.primary} />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>{group?.name || 'Chat'}</Text>
-        <View style={styles.ghostStatus}>
-          <Ionicons 
-            name={isGhostMode ? "eye-off" : "eye"} 
-            size={20} 
-            color={isGhostMode ? Theme.colors.secondary : Theme.colors.text.muted} 
+    <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <ScreenHeader
+        title={title}
+        subtitle={subtitle}
+        onPressTitle={() => router.push({ pathname: '/group-info/[id]', params: { id } })}
+        left={
+          <Avatar
+            name={title}
+            uri={chat?.avatarUrl || other?.avatarUrl}
+            size={38}
+            icon={isGroup && !chat?.avatarUrl ? <Ionicons name="people" size={18} color={Theme.colors.primary} /> : undefined}
           />
-        </View>
-      </View>
-
-      <FlatList
-        ref={flatListRef}
-        data={messages}
-        keyExtractor={(item) => item.id}
-        renderItem={({ item }) => {
-          const isMe = item.senderId === user?.id;
-          const isSystem = item.type === 'system';
-          const isImage = item.type === 'image';
-          const isPrivate = !item.visibleTo.includes('ALL');
-
-          if (isSystem) {
-            return (
-              <Animated.View 
-                entering={FadeInDown.delay(100)}
-                style={styles.systemMessage}
-              >
-                <Text style={styles.systemText}>{item.text}</Text>
-              </Animated.View>
-            );
-          }
-
-          return (
-            <Animated.View 
-              entering={FadeInDown.springify()}
-              layout={Layout.springify()}
-              style={[
-                styles.messageBubble, 
-                isMe ? styles.myMessage : styles.theirMessage,
-                isImage && styles.imageMessage
-              ]}
-            >
-              {!isMe && <Text style={styles.senderName}>{item.senderName}</Text>}
-              
-              {isImage && item.mediaUrl ? (
-                <Image 
-                  source={{ uri: item.mediaUrl }} 
-                  style={styles.messageImage} 
-                  contentFit="cover"
-                  transition={200}
-                />
-              ) : (
-                <Text style={styles.messageText}>{item.text}</Text>
-              )}
-
-              <View style={styles.messageFooter}>
-                {isPrivate && (
-                  <View style={{ flexDirection: 'row', alignItems: 'center', marginRight: 4 }}>
-                    <Ionicons name="eye-off" size={12} color={Theme.colors.secondary} style={{ marginRight: 2 }} />
-                    {isMe && <Text style={{ color: Theme.colors.secondary, fontSize: 10, marginRight: 4 }}>Shared with {item.visibleTo.length}</Text>}
-                  </View>
-                )}
-                <Text style={styles.messageTime}>
-                  {new Date(item.createdAt.seconds * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                </Text>
-              </View>
-            </Animated.View>
-          );
-        }}
-        contentContainerStyle={styles.messageList}
-        onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: true })}
+        }
+        right={
+          !isGroup && otherUid ? (
+            <>
+              <HeaderButton icon="videocam" label="Video call" onPress={() => startCall(otherUid, 'video')} />
+              <HeaderButton icon="call" label="Voice call" onPress={() => startCall(otherUid, 'voice')} />
+            </>
+          ) : (
+            <HeaderButton icon="information-circle-outline" label="Group info" onPress={() => router.push({ pathname: '/group-info/[id]', params: { id } })} />
+          )
+        }
       />
 
-      <View style={[styles.inputContainer, { paddingBottom: Math.max(insets.bottom, 12) }]}>
-        <View style={styles.ghostToggleContainer}>
-          <Text style={[styles.ghostLabel, isGhostMode && styles.ghostLabelActive]}>
-            {isGhostMode ? "Ghost Mode ON" : "Ghost Mode"}
-          </Text>
+      <FlatList
+        inverted
+        data={rows}
+        keyExtractor={(r) => r.key}
+        renderItem={renderRow}
+        contentContainerStyle={styles.list}
+        onEndReached={room.loadOlder}
+        onEndReachedThreshold={0.3}
+        ListFooterComponent={
+          room.hasMore && room.messages.length >= 50 ? <ActivityIndicator color={Theme.colors.text.muted} style={{ margin: 12 }} /> : null
+        }
+        ListEmptyComponent={
+          room.loading ? (
+            <ActivityIndicator color={Theme.colors.primary} style={{ marginTop: 40 }} />
+          ) : (
+            <Text style={styles.empty}>No messages yet. Say hi 👋</Text>
+          )
+        }
+      />
+
+      <View style={[styles.composer, { paddingBottom: Math.max(insets.bottom, 10) }]}>
+        <View style={styles.ghostRow}>
+          <Pressable onPress={() => ghostOn && setGhostPicker(true)} style={styles.ghostInfo} accessibilityLabel="Ghost Mode recipients">
+            <Ionicons name={ghostOn ? 'eye-off' : 'eye-outline'} size={15} color={ghostOn ? Theme.colors.secondary : Theme.colors.text.muted} />
+            <Text style={[styles.ghostLabel, ghostOn && { color: Theme.colors.secondary }]} numberOfLines={1}>
+              {ghostOn
+                ? recipients.length
+                  ? `Ghost Mode: only ${recipients.map((u) => names[u]?.split(' ')[0] || 'someone').join(', ')}`
+                  : 'Ghost Mode: pick who sees it'
+                : 'Ghost Mode'}
+            </Text>
+          </Pressable>
           <Switch
-            value={isGhostMode}
-            onValueChange={handleGhostToggle}
-            trackColor={{ false: Theme.colors.border, true: Theme.colors.surface }}
-            thumbColor={isGhostMode ? Theme.colors.secondary : Theme.colors.text.muted}
+            value={ghostOn}
+            onValueChange={toggleGhost}
+            trackColor={{ false: Theme.colors.border, true: 'rgba(251,191,36,0.35)' }}
+            thumbColor={ghostOn ? Theme.colors.secondary : Theme.colors.text.muted}
+            accessibilityLabel="Ghost Mode"
           />
         </View>
+
+        {replyTo && (
+          <View style={styles.replyBar}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.replyName}>Replying to {replyTo.senderId === myUid ? 'yourself' : replyTo.senderName}</Text>
+              <Text style={styles.replyText} numberOfLines={1}>
+                {replyTo.type === 'image' ? '📷 Photo' : replyTo.text}
+              </Text>
+            </View>
+            <TouchableOpacity onPress={() => setReplyTo(null)} hitSlop={10} accessibilityLabel="Cancel reply">
+              <Ionicons name="close" size={20} color={Theme.colors.text.secondary} />
+            </TouchableOpacity>
+          </View>
+        )}
+
         <View style={styles.inputRow}>
-          <TouchableOpacity 
-            style={styles.attachmentButton} 
-            onPress={handlePickImage}
-            disabled={uploading}
-          >
-            {uploading ? (
-              <ActivityIndicator size="small" color={Theme.colors.primary} />
-            ) : (
-              <Ionicons name="image" size={24} color={Theme.colors.primary} />
-            )}
+          <TouchableOpacity style={styles.attach} onPress={handlePhoto} accessibilityLabel="Send a photo">
+            <Ionicons name="image-outline" size={24} color={Theme.colors.primary} />
           </TouchableOpacity>
           <TextInput
+            ref={inputRef}
             style={styles.input}
-            placeholder="Type a message..."
+            placeholder={ghostOn ? 'Ghost message…' : 'Message'}
             placeholderTextColor={Theme.colors.text.muted}
-            value={inputText}
-            onChangeText={setInputText}
+            value={text}
+            onChangeText={(t) => {
+              setText(t);
+              if (t) room.notifyTyping();
+              else room.stopTyping();
+            }}
             multiline
+            maxLength={4096}
+            accessibilityLabel="Message"
+            onKeyPress={(e: any) => {
+              // On web, Enter sends and Shift+Enter makes a new line.
+              if (Platform.OS === 'web' && e.nativeEvent.key === 'Enter' && !e.nativeEvent.shiftKey) {
+                e.preventDefault?.();
+                void handleSend();
+              }
+            }}
           />
-          <TouchableOpacity 
-            style={[styles.sendButton, !inputText.trim() && styles.sendButtonDisabled]} 
+          <TouchableOpacity
+            style={[styles.send, !text.trim() && { opacity: 0.5 }]}
             onPress={handleSend}
-            disabled={!inputText.trim() || uploading}
+            disabled={!text.trim()}
+            accessibilityLabel="Send"
           >
-            <Ionicons name="send" size={24} color="#fff" />
+            <Ionicons name="send" size={20} color="#fff" />
           </TouchableOpacity>
         </View>
       </View>
 
-      <Modal
-        visible={isPickerVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setIsPickerVisible(false)}
-      >
-        <TouchableOpacity 
-          style={styles.modalOverlay} 
-          activeOpacity={1} 
-          onPress={() => setIsPickerVisible(false)}
-        >
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Ghost Mode: Select Recipients</Text>
-              <TouchableOpacity onPress={() => setIsPickerVisible(false)}>
-                <Ionicons name="close" size={24} color={Theme.colors.text.primary} />
-              </TouchableOpacity>
-            </View>
-            <Text style={styles.modalSubtite}>Who should see this message?</Text>
-            
-            <FlatList
-              data={groupMembers.filter(m => m.uid !== user?.id)}
-              keyExtractor={(m) => m.uid}
-              renderItem={({ item }) => (
-                <TouchableOpacity 
-                  style={styles.memberItem} 
-                  onPress={() => toggleRecipient(item.uid)}
+      {/* Long-press menu */}
+      <Modal visible={!!actionsFor} transparent animationType="fade" onRequestClose={() => setActionsFor(null)}>
+        <Pressable style={styles.overlay} onPress={() => setActionsFor(null)}>
+          <View style={styles.sheet}>
+            <View style={styles.quick}>
+              {QUICK_REACTIONS.map((e) => (
+                <TouchableOpacity
+                  key={e}
+                  onPress={() => actionsFor && react(actionsFor, e)}
+                  style={[styles.quickBtn, actionsFor?.reactions?.[myUid] === e && styles.quickOn]}
+                  accessibilityLabel={`React ${e}`}
                 >
-                  <Ionicons 
-                    name={selectedRecipients.includes(item.uid) ? "checkbox" : "square-outline"} 
-                    size={24} 
-                    color={Theme.colors.secondary} 
-                  />
-                  <Text style={styles.memberName}>{item.name}</Text>
+                  <Text style={{ fontSize: 26 }}>{e}</Text>
                 </TouchableOpacity>
-              )}
+              ))}
+            </View>
+            <SheetItem
+              icon="arrow-undo-outline"
+              label="Reply"
+              onPress={() => {
+                setReplyTo(actionsFor);
+                setActionsFor(null);
+                inputRef.current?.focus();
+              }}
             />
-            
-            <TouchableOpacity 
-              style={styles.confirmButton} 
-              onPress={() => setIsPickerVisible(false)}
-            >
-              <Text style={styles.confirmButtonText}>Confirm Selection</Text>
-            </TouchableOpacity>
+            {!!actionsFor?.text && (
+              <SheetItem
+                icon="copy-outline"
+                label="Copy"
+                onPress={async () => {
+                  await Clipboard.setStringAsync(actionsFor.text);
+                  setActionsFor(null);
+                }}
+              />
+            )}
+            {actionsFor?.senderId === myUid && (
+              <SheetItem icon="trash-outline" label="Delete for everyone" danger onPress={() => actionsFor && remove(actionsFor)} />
+            )}
           </View>
-        </TouchableOpacity>
+        </Pressable>
+      </Modal>
+
+      {/* Ghost Mode recipients */}
+      <Modal visible={ghostPicker} transparent animationType="slide" onRequestClose={() => setGhostPicker(false)}>
+        <Pressable style={[styles.overlay, { justifyContent: 'flex-end' }]} onPress={() => setGhostPicker(false)}>
+          <Pressable style={[styles.picker, { paddingBottom: insets.bottom + 16 }]} onPress={() => {}}>
+            <Text style={styles.pickerTitle}>Who should see your ghost messages?</Text>
+            <Text style={styles.pickerSub}>Everyone else in this chat won’t see them, or know they were sent.</Text>
+            <FlatList
+              data={memberProfiles.filter((m) => m.uid !== myUid)}
+              keyExtractor={(m) => m.uid}
+              style={{ maxHeight: 320 }}
+              renderItem={({ item }) => {
+                const on = recipients.includes(item.uid);
+                return (
+                  <TouchableOpacity
+                    style={styles.pickRow}
+                    onPress={() => setRecipients((r) => (on ? r.filter((u) => u !== item.uid) : [...r, item.uid]))}
+                    accessibilityLabel={`${on ? 'Unselect' : 'Select'} ${item.name}`}
+                  >
+                    <Ionicons name={on ? 'checkbox' : 'square-outline'} size={22} color={Theme.colors.secondary} />
+                    <Avatar name={item.name} uri={item.avatarUrl} size={36} />
+                    <Text style={styles.pickName}>{item.name}</Text>
+                  </TouchableOpacity>
+                );
+              }}
+            />
+            <TouchableOpacity
+              style={styles.pickDone}
+              onPress={() => {
+                setGhostPicker(false);
+                if (!recipients.length) setGhostOn(false);
+              }}
+            >
+              <Text style={styles.pickDoneText}>{recipients.length ? `Done (${recipients.length})` : 'Cancel'}</Text>
+            </TouchableOpacity>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Full-screen photo */}
+      <Modal visible={!!viewer} transparent animationType="fade" onRequestClose={() => setViewer(null)}>
+        <Pressable style={styles.viewer} onPress={() => setViewer(null)} accessibilityLabel="Close photo">
+          {viewer && <Image source={{ uri: viewer }} style={{ width: '100%', height: '80%' }} contentFit="contain" />}
+          <Ionicons name="close" size={28} color="#fff" style={[styles.viewerClose, { top: insets.top + 12 }]} />
+        </Pressable>
       </Modal>
     </KeyboardAvoidingView>
   );
 }
 
+function SheetItem({ icon, label, onPress, danger }: { icon: any; label: string; onPress: () => void; danger?: boolean }) {
+  return (
+    <TouchableOpacity style={styles.sheetItem} onPress={onPress} accessibilityLabel={label}>
+      <Ionicons name={icon} size={20} color={danger ? Theme.colors.status.busy : Theme.colors.text.primary} />
+      <Text style={[styles.sheetLabel, danger && { color: Theme.colors.status.busy }]}>{label}</Text>
+    </TouchableOpacity>
+  );
+}
+
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: Theme.colors.background,
-  },
-  center: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: Theme.colors.background,
-  },
-  header: {
+  container: { flex: 1, backgroundColor: Theme.colors.background },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: Theme.colors.background },
+  list: { paddingHorizontal: 10, paddingVertical: 12 },
+  empty: { color: Theme.colors.text.secondary, textAlign: 'center', marginTop: 40, transform: [{ scaleY: -1 }] },
+  day: { alignSelf: 'center', backgroundColor: '#1e293b', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 4, marginVertical: 10 },
+  dayText: { color: Theme.colors.text.secondary, fontSize: 12, fontWeight: '600' },
+  composer: { backgroundColor: '#0b1222', borderTopWidth: 1, borderTopColor: Theme.colors.border, paddingHorizontal: 10, paddingTop: 6 },
+  ghostRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 4 },
+  ghostInfo: { flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 },
+  ghostLabel: { color: Theme.colors.text.muted, fontSize: 12, fontWeight: '600', flexShrink: 1 },
+  replyBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 15,
-    paddingTop: 50,
-    backgroundColor: Theme.colors.surfaceDeep,
-    borderBottomWidth: 1,
-    borderBottomColor: Theme.colors.border,
-  },
-  headerTitle: {
-    flex: 1,
-    marginLeft: 15,
-    color: Theme.colors.text.primary,
-    fontSize: 18,
-    fontWeight: '700',
-  },
-  ghostStatus: {
-    padding: 5,
-  },
-  messageList: {
-    padding: 15,
-    paddingBottom: 20,
-  },
-  messageBubble: {
-    maxWidth: '85%',
-    padding: Theme.spacing.md,
-    borderRadius: Theme.borderRadius.lg,
-    marginBottom: Theme.spacing.sm,
-    ...Theme.shadows.sm,
-  },
-  imageMessage: {
-    padding: 4,
-    width: 240,
-  },
-  messageImage: {
-    width: '100%',
-    height: 180,
-    borderRadius: Theme.borderRadius.md,
-  },
-  myMessage: {
-    alignSelf: 'flex-end',
-    backgroundColor: Theme.colors.bubbles.my.bg,
-    borderBottomRightRadius: 4,
-  },
-  theirMessage: {
-    alignSelf: 'flex-start',
-    backgroundColor: Theme.colors.bubbles.their.bg,
-    borderBottomLeftRadius: 4,
-    borderWidth: 1,
-    borderColor: Theme.colors.border,
-  },
-  senderName: {
-    color: Theme.colors.text.accent,
-    fontSize: 12,
-    fontWeight: '600',
-    marginBottom: 4,
-  },
-  messageText: {
-    color: Theme.colors.text.primary,
-    fontSize: 16,
-    lineHeight: 22,
-  },
-  messageFooter: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    alignItems: 'center',
+    gap: 10,
+    backgroundColor: Theme.colors.surface,
+    borderLeftWidth: 3,
+    borderLeftColor: Theme.colors.secondary,
+    borderRadius: 8,
+    padding: 8,
     marginTop: 4,
   },
-  messageTime: {
-    color: Theme.colors.text.muted,
-    fontSize: 10,
-  },
-  systemMessage: {
-    alignSelf: 'center',
-    backgroundColor: Theme.colors.surface,
-    paddingHorizontal: 15,
-    paddingVertical: 6,
-    borderRadius: 15,
-    marginVertical: 10,
-    borderWidth: 1,
-    borderColor: Theme.colors.border,
-  },
-  systemText: {
-    color: Theme.colors.text.secondary,
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  inputContainer: {
-    padding: 12,
-    backgroundColor: Theme.colors.surfaceDeep,
-    borderTopWidth: 1,
-    borderTopColor: Theme.colors.border,
-  },
-  ghostToggleContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-    paddingHorizontal: 5,
-  },
-  ghostLabel: {
-    color: Theme.colors.text.muted,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  ghostLabelActive: {
-    color: Theme.colors.secondary,
-  },
-  inputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  attachmentButton: {
-    padding: 10,
-    marginRight: 5,
-  },
+  replyName: { color: Theme.colors.secondary, fontSize: 12, fontWeight: '700' },
+  replyText: { color: Theme.colors.text.secondary, fontSize: 13 },
+  inputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 6, marginTop: 6 },
+  attach: { padding: 8 },
   input: {
     flex: 1,
+    minHeight: 42,
+    maxHeight: 120,
     backgroundColor: Theme.colors.background,
-    borderRadius: 20,
-    paddingHorizontal: 15,
-    paddingTop: 8,
-    paddingBottom: 8,
-    maxHeight: 100,
-    color: Theme.colors.text.primary,
+    borderRadius: 21,
     borderWidth: 1,
     borderColor: Theme.colors.border,
-  },
-  sendButton: {
-    marginLeft: 10,
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: Theme.colors.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
-    ...Theme.shadows.sm,
-  },
-  sendButtonDisabled: {
-    opacity: 0.5,
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'flex-end',
-  },
-  modalContent: {
-    backgroundColor: Theme.colors.background,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    padding: 20,
-    height: '60%',
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 15,
-  },
-  modalTitle: {
-    color: Theme.colors.text.primary,
-    fontSize: 18,
-    fontWeight: '700',
-  },
-  modalSubtite: {
-    color: Theme.colors.text.secondary,
-    fontSize: 14,
-    marginBottom: 15,
-  },
-  memberItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 12,
-    borderBottomWidth: 0.5,
-    borderBottomColor: Theme.colors.border,
-  },
-  memberName: {
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 10,
     color: Theme.colors.text.primary,
     fontSize: 16,
-    marginLeft: 15,
   },
-  confirmButton: {
-    backgroundColor: Theme.colors.primary,
-    padding: 15,
-    borderRadius: 12,
-    alignItems: 'center',
-    marginTop: 20,
-    ...Theme.shadows.sm,
-  },
-  confirmButtonText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '700',
-  },
+  send: { width: 44, height: 44, borderRadius: 22, backgroundColor: Theme.colors.primary, alignItems: 'center', justifyContent: 'center' },
+  overlay: { flex: 1, backgroundColor: 'rgba(2,6,23,0.7)', justifyContent: 'center', padding: 20 },
+  sheet: { backgroundColor: '#111a2e', borderRadius: 18, padding: 10, borderWidth: 1, borderColor: Theme.colors.border, alignSelf: 'center', width: '100%', maxWidth: 380 },
+  quick: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 4, paddingBottom: 8, borderBottomWidth: 1, borderBottomColor: Theme.colors.border, marginBottom: 4 },
+  quickBtn: { padding: 6, borderRadius: 20 },
+  quickOn: { backgroundColor: 'rgba(56,189,248,0.2)' },
+  sheetItem: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 14 },
+  sheetLabel: { color: Theme.colors.text.primary, fontSize: 16 },
+  picker: { backgroundColor: '#111a2e', borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 20, gap: 8 },
+  pickerTitle: { color: Theme.colors.text.primary, fontSize: 18, fontWeight: '700' },
+  pickerSub: { color: Theme.colors.text.secondary, fontSize: 13, marginBottom: 8 },
+  pickRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 },
+  pickName: { color: Theme.colors.text.primary, fontSize: 16 },
+  pickDone: { backgroundColor: Theme.colors.secondary, borderRadius: 12, padding: 14, alignItems: 'center', marginTop: 8 },
+  pickDoneText: { color: '#0f172a', fontWeight: '800', fontSize: 16 },
+  viewer: { flex: 1, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' },
+  viewerClose: { position: 'absolute', right: 20 },
 });

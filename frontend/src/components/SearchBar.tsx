@@ -1,38 +1,46 @@
 import { StyleSheet, TextInput, View } from 'react-native';
-import { theme } from '../../screens/utils/theme';
+import { Ionicons } from '@expo/vector-icons';
+import { Theme } from '../constants/Theme';
 
-interface SearchBarProps {
+interface Props {
   value: string;
   onChangeText: (text: string) => void;
   placeholder?: string;
+  autoFocus?: boolean;
 }
 
-export const SearchBar = ({ value, onChangeText, placeholder = 'Search' }: SearchBarProps) => {
+export function SearchBar({ value, onChangeText, placeholder = 'Search', autoFocus }: Props) {
   return (
-    <View style={styles.container}>
+    <View style={styles.box}>
+      <Ionicons name="search" size={18} color={Theme.colors.text.muted} />
       <TextInput
         style={styles.input}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
-        placeholderTextColor={theme.colors.textLight}
+        placeholderTextColor={Theme.colors.text.muted}
+        autoFocus={autoFocus}
+        autoCapitalize="none"
+        autoCorrect={false}
+        accessibilityLabel={placeholder}
       />
+      {!!value && <Ionicons name="close-circle" size={18} color={Theme.colors.text.muted} onPress={() => onChangeText('')} />}
     </View>
   );
-};
+}
 
 const styles = StyleSheet.create({
-  container: {
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
+  box: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: 14,
+    marginVertical: 10,
+    paddingHorizontal: 14,
+    backgroundColor: Theme.colors.surface,
+    borderRadius: Theme.borderRadius.md,
+    borderWidth: 1,
+    borderColor: Theme.colors.border,
   },
-  input: {
-    backgroundColor: theme.colors.background,
-    borderRadius: 8,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    fontSize: theme.typography.fontSize.regular,
-    color: theme.colors.text,
-  },
+  input: { flex: 1, height: 42, color: Theme.colors.text.primary, fontSize: 15 },
 });
