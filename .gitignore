@@ -130,3 +130,7 @@ ios/Podfile.lock
 # Firebase
 service-account*.json
 .firebase/
+
+# End-to-end test output
+e2e/node_modules/
+e2e/screenshots/

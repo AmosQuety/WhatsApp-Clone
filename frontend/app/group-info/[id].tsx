@@ -185,7 +185,7 @@ export default function ChatInfo() {
               </TouchableOpacity>
             )}
             {isLoading && <ActivityIndicator color={Theme.colors.primary} />}
-            {members.map((m) => (
+            {[...members].sort(byMemberOrder(myUid)).map((m) => (
               <TouchableOpacity
                 key={m.uid}
                 style={styles.memberRow}
@@ -275,6 +275,16 @@ export default function ChatInfo() {
       </Modal>
     </View>
   );
+}
+
+/** You first, then admins, then everyone else by name. */
+function byMemberOrder(myUid: string) {
+  return (a: GroupMember, b: GroupMember) => {
+    if (a.uid === myUid) return -1;
+    if (b.uid === myUid) return 1;
+    if (a.role !== b.role) return a.role === 'admin' ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  };
 }
 
 function Action({ icon, label, onPress }: { icon: any; label: string; onPress: () => void }) {

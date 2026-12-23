@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { ActivityIndicator, AppState, View } from 'react-native';
+import { ActivityIndicator, AppState, Platform, StyleSheet, View } from 'react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -60,19 +60,21 @@ export default function RootLayout() {
           <ChatProvider>
             <CallProvider>
               <StatusBar style="light" />
-              <AuthGate>
-                <Stack
-                  screenOptions={{
-                    headerShown: false,
-                    contentStyle: { backgroundColor: Theme.colors.background },
-                    animation: 'slide_from_right',
-                  }}
-                >
-                  <Stack.Screen name="status/view" options={{ animation: 'fade', presentation: 'fullScreenModal' }} />
-                  <Stack.Screen name="status/new" options={{ animation: 'slide_from_bottom' }} />
-                  <Stack.Screen name="call/[id]" options={{ animation: 'fade', gestureEnabled: false }} />
-                </Stack>
-              </AuthGate>
+              <View style={styles.frame}>
+                <AuthGate>
+                  <Stack
+                    screenOptions={{
+                      headerShown: false,
+                      contentStyle: { backgroundColor: Theme.colors.background },
+                      animation: 'slide_from_right',
+                    }}
+                  >
+                    <Stack.Screen name="status/view" options={{ animation: 'fade', presentation: 'fullScreenModal' }} />
+                    <Stack.Screen name="status/new" options={{ animation: 'slide_from_bottom' }} />
+                    <Stack.Screen name="call/[id]" options={{ animation: 'fade', gestureEnabled: false }} />
+                  </Stack>
+                </AuthGate>
+              </View>
             </CallProvider>
           </ChatProvider>
         </AuthProvider>
@@ -80,3 +82,19 @@ export default function RootLayout() {
     </SafeAreaProvider>
   );
 }
+
+const styles = StyleSheet.create({
+  // In a wide browser window, keep the app phone-to-tablet width and centred.
+  frame:
+    Platform.OS === 'web'
+      ? {
+          flex: 1,
+          width: '100%',
+          maxWidth: 820,
+          alignSelf: 'center',
+          borderLeftWidth: 1,
+          borderRightWidth: 1,
+          borderColor: Theme.colors.border,
+        }
+      : { flex: 1 },
+});

@@ -1,15 +1,26 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getFirestore } from 'firebase/firestore';
+import { connectFirestoreEmulator, getFirestore } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import { Platform } from 'react-native';
 
+/**
+ * Firebase web config (these values are public by design; access is controlled
+ * by the security rules in backend/firebase.rules).
+ *
+ * For local testing against the Firebase emulators, set in frontend/.env:
+ *   EXPO_PUBLIC_FIREBASE_EMULATOR_HOST=localhost   (or your computer's LAN IP)
+ *   EXPO_PUBLIC_FIREBASE_PROJECT_ID=demo-prism     (must match the backend)
+ */
+const EMULATOR_HOST = process.env.EXPO_PUBLIC_FIREBASE_EMULATOR_HOST;
+const projectId = process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID || 'whatsapp-e2189';
+
 const firebaseConfig = {
-  apiKey: "AIzaSyAnCQ0bc745_BmXHIhmNrEZBLEKRUNsFE8",
-  authDomain: "whatsapp-e2189.firebaseapp.com",
-  projectId: "whatsapp-e2189",
-  storageBucket: "whatsapp-e2189.firebasestorage.app",
-  messagingSenderId: "821719888216",
-  appId: "1:821719888216:web:6058939427"
+  apiKey: 'AIzaSyAnCQ0bc745_BmXHIhmNrEZBLEKRUNsFE8',
+  authDomain: 'whatsapp-e2189.firebaseapp.com',
+  projectId,
+  storageBucket: 'whatsapp-e2189.firebasestorage.app',
+  messagingSenderId: '821719888216',
+  appId: '1:821719888216:web:6058939427',
 };
 
 // Initialize Firebase App eagerly
@@ -21,31 +32,31 @@ let _auth: any = null;
 export function getFirebaseAuth() {
   if (!_auth) {
     if (Platform.OS === 'web') {
-      // For web, use standard web persistence import
       const { getAuth } = require('firebase/auth');
       _auth = getAuth(app);
     } else {
-      // For native, use the StackOverflow fix that avoids the SDK 53 registry crash
+      // Native: initializeAuth with AsyncStorage persistence (avoids the SDK 53 registry crash)
       const { initializeAuth, getReactNativePersistence } = require('@firebase/auth');
       const AsyncStorage = require('@react-native-async-storage/async-storage').default;
-      
       try {
-        _auth = initializeAuth(app, {
-          persistence: getReactNativePersistence(AsyncStorage),
-        });
+        _auth = initializeAuth(app, { persistence: getReactNativePersistence(AsyncStorage) });
       } catch {
-        // Fallback for fast refresh
+        // Fast refresh: auth already initialized
         const { getAuth } = require('@firebase/auth');
         _auth = getAuth(app);
       }
+    }
+    if (EMULATOR_HOST) {
+      const { connectAuthEmulator } = require(Platform.OS === 'web' ? 'firebase/auth' : '@firebase/auth');
+      connectAuthEmulator(_auth, `http://${EMULATOR_HOST}:9099`, { disableWarnings: true });
     }
   }
   return _auth;
 }
 /* eslint-enable @typescript-eslint/no-require-imports */
 
-// Named exports for other services
 export const db = getFirestore(app);
+if (EMULATOR_HOST) connectFirestoreEmulator(db, EMULATOR_HOST, 8080);
 export const storage = getStorage(app);
 
 export default app;
