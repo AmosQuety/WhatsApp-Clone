@@ -1,0 +1,12 @@
+{
+  "name": "prism-e2e",
+  "private": true,
+  "description": "Runs the web app against the real backend, Firebase emulators and a mock AuthHub, then drives it in a browser.",
+  "scripts": {
+    "test": "bash run.sh"
+  },
+  "dependencies": {
+    "jose": "^5.10.0",
+    "playwright": "^1.57.0"
+  }
+}

@@ -34,7 +34,7 @@ const SignIn = () => {
 
     setLoading(true);
     try {
-      await login(email.trim(), password.trim());
+      await login(email.trim(), password);
     } catch (error: any) {
       let errorMessage = error.response?.data?.error || error.response?.data?.message || 'Invalid credentials';
       

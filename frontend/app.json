@@ -40,7 +40,20 @@
         }
       ],
       "expo-web-browser",
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Prism needs your photos so you can share them in chats and status updates.",
+          "cameraPermission": "Prism needs the camera so you can take photos to share."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "defaultChannel": "messages"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,
