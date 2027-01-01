@@ -3,6 +3,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import { isFirebaseReady } from './config/firebase';
+import { cloudinaryConfigured } from './services/images';
 import { globalErrorHandler } from './utils/errors';
 import usersRouter from './routes/users';
 import groupsRouter from './routes/groups';
@@ -43,6 +44,7 @@ export function createApp() {
       status: 'OK',
       message: 'WhatsApp Backend running',
       firebase: isFirebaseReady() ? 'connected' : 'not configured',
+      photos: process.env.MEDIA_STORE === 'local' ? 'local (dev only)' : cloudinaryConfigured() ? 'cloudinary' : 'not configured',
     });
   });
 

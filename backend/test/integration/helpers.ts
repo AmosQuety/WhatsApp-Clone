@@ -30,7 +30,8 @@ export async function setupApp(): Promise<Express> {
   process.env.AUTH_HUB_JWKS_URL = `http://127.0.0.1:${port}/jwks.json`;
   process.env.AUTH_HUB_URL = ISSUER;
   process.env.FIREBASE_PROJECT_ID = process.env.GCLOUD_PROJECT || 'demo-prism';
-  process.env.FIREBASE_STORAGE_BUCKET = `${process.env.FIREBASE_PROJECT_ID}.appspot.com`;
+  // Photos go to the in-memory store in tests; Cloudinary itself is covered by unit tests.
+  process.env.MEDIA_STORE = 'local';
   process.env.NODE_ENV = 'test';
 
   // Imported after the env is set, so Firebase Admin picks up the emulator.

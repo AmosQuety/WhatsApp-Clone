@@ -17,11 +17,9 @@ function init() {
   if (admin.apps.length) return;
 
   const projectId = process.env.FIREBASE_PROJECT_ID || process.env.GCLOUD_PROJECT;
-  const storageBucket =
-    process.env.FIREBASE_STORAGE_BUCKET || (projectId ? `${projectId}.appspot.com` : undefined);
 
   if (process.env.FIRESTORE_EMULATOR_HOST) {
-    admin.initializeApp({ projectId: projectId || 'demo-prism', storageBucket });
+    admin.initializeApp({ projectId: projectId || 'demo-prism' });
     return;
   }
 
@@ -41,7 +39,6 @@ function init() {
     admin.initializeApp({
       credential: admin.credential.cert(serviceAccount),
       projectId: projectId || serviceAccount.project_id,
-      storageBucket: storageBucket || `${serviceAccount.project_id}.appspot.com`,
     });
     console.log('Firebase Admin initialized with service account.');
   } catch (error) {
@@ -54,8 +51,8 @@ init();
 export const isFirebaseReady = () => admin.apps.length > 0;
 
 // Exported services (null when Firebase is not configured; routes answer 503 then).
+// Photos are not kept in Firebase: see services/images.ts (Cloudinary).
 export const db: admin.firestore.Firestore = admin.apps.length ? admin.firestore() : (null as any);
 export const auth: admin.auth.Auth = admin.apps.length ? admin.auth() : (null as any);
-export const storage: admin.storage.Storage = admin.apps.length ? admin.storage() : (null as any);
 export const FieldValue = admin.firestore.FieldValue;
 export const Timestamp = admin.firestore.Timestamp;

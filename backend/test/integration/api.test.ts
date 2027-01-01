@@ -327,18 +327,27 @@ describeIfEmulator('API against the Firebase emulators', () => {
   });
 
   describe('media uploads', () => {
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      'base64'
+    );
+
     it('uploads a chat photo for members only, and only images', async () => {
       const chat = await as('alice').post('/chats/direct').send({ recipientUid: 'carol' });
-      const png = Buffer.from(
-        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
-        'base64'
-      );
       const ok = await as('alice')
         .post('/media/upload')
         .field('groupId', chat.body.id)
         .attach('file', png, { filename: 'dot.png', contentType: 'image/png' });
       expect(ok.status).toBe(200);
-      expect(ok.body.path).toMatch(new RegExp(`^groups/${chat.body.id}/\\d+-dot\\.png$`));
+      // Filed by chat, under a long random name (the original file name is not used).
+      expect(ok.body.path).toMatch(new RegExp(`^groups/${chat.body.id}/[0-9a-f]{32}$`));
+
+      // The returned address serves the same bytes.
+      const served = await request(app).get(new URL(ok.body.url).pathname);
+      expect(served.status).toBe(200);
+      expect(served.headers['content-type']).toBe('image/png');
+      expect(served.headers['cross-origin-resource-policy']).toBe('cross-origin');
+      expect(Buffer.compare(served.body, png)).toBe(0);
 
       const outsider = await as('bob')
         .post('/media/upload')
@@ -358,6 +367,28 @@ describeIfEmulator('API against the Firebase emulators', () => {
         .attach('file', png, { filename: 'me.png', contentType: 'image/png' });
       expect(avatar.status).toBe(200);
       expect(avatar.body.path).toMatch(/^users\/alice\/avatar\//);
+    });
+
+    it('needs a sign-in to upload', async () => {
+      const res = await request(app).post('/media/upload').attach('file', png, { filename: 'dot.png', contentType: 'image/png' });
+      expect(res.status).toBe(401);
+    });
+
+    it('says plainly when photo uploads are not set up', async () => {
+      const saved = process.env.MEDIA_STORE;
+      delete process.env.MEDIA_STORE;
+      try {
+        const res = await as('alice')
+          .post('/media/upload')
+          .field('purpose', 'avatar')
+          .attach('file', png, { filename: 'me.png', contentType: 'image/png' });
+        expect(res.status).toBe(503);
+        expect(res.body.message).toMatch(/Cloudinary/);
+        const health = await request(app).get('/health');
+        expect(health.body.photos).toBe('not configured');
+      } finally {
+        process.env.MEDIA_STORE = saved;
+      }
     });
   });
 });
