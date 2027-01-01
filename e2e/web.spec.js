@@ -42,7 +42,15 @@ async function register(u) {
   await v(u.page.getByPlaceholder('Enter your name')).fill(`${u.name} Tester`);
   await v(u.page.getByPlaceholder('Enter your email')).fill(u.email);
   await v(u.page.getByPlaceholder('Create a password')).fill('Password123!');
+  // The chat list shows as soon as AuthHub signs you in, but your profile (which makes
+  // you findable in search) is created a moment later by /auth/firebase-token. Wait for
+  // that too, or a fast machine can search for someone whose profile doesn't exist yet.
+  const profileCreated = u.page.waitForResponse(
+    (r) => r.url().includes('/auth/firebase-token') && r.status() === 200,
+    { timeout: 30000 }
+  );
   await v(u.page.getByText('Create Account')).click();
+  await profileCreated;
   await v(u.page.getByText('Prism', { exact: true })).waitFor();
   await v(u.page.getByLabel('New chat')).waitFor({ timeout: 20000 });
 }
