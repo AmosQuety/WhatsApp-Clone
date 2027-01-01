@@ -47,7 +47,8 @@ export function getFirebaseAuth() {
       }
     }
     if (EMULATOR_HOST) {
-      const { connectAuthEmulator } = require(Platform.OS === 'web' ? 'firebase/auth' : '@firebase/auth');
+      // Metro needs a fixed string inside each require(), so choose between two calls.
+      const { connectAuthEmulator } = Platform.OS === 'web' ? require('firebase/auth') : require('@firebase/auth');
       connectAuthEmulator(_auth, `http://${EMULATOR_HOST}:9099`, { disableWarnings: true });
     }
   }
