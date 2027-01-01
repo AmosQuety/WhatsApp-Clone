@@ -369,6 +369,27 @@ describeIfEmulator('API against the Firebase emulators', () => {
       expect(avatar.body.path).toMatch(/^users\/alice\/avatar\//);
     });
 
+    it('answers 400 for a fake image and 502 when the photo service fails', async () => {
+      const { InvalidImageError, setImageStore } = await import('../../src/services/images');
+      const uploadWhenStoreFailsWith = (error: Error) => {
+        setImageStore({ name: 'cloudinary', save: () => Promise.reject(error) });
+        return as('alice')
+          .post('/media/upload')
+          .field('purpose', 'avatar')
+          .attach('file', Buffer.from('hello'), { filename: 'fake.png', contentType: 'image/png' });
+      };
+      try {
+        const fake = await uploadWhenStoreFailsWith(new InvalidImageError());
+        expect(fake.status).toBe(400);
+        expect(fake.body.message).toBe("This file isn't a valid image.");
+
+        const outage = await uploadWhenStoreFailsWith(new Error('service down'));
+        expect(outage.status).toBe(502);
+      } finally {
+        setImageStore(null);
+      }
+    });
+
     it('needs a sign-in to upload', async () => {
       const res = await request(app).post('/media/upload').attach('file', png, { filename: 'dot.png', contentType: 'image/png' });
       expect(res.status).toBe(401);
