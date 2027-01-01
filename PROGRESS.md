@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2027-01-01 16:28
+Last updated: 2027-01-01 16:32
 
 ## Now
 Cloudinary photo uploads tested and working on the real Firebase project. Dev server fix is waiting for review: https://github.com/AmosQuety/WhatsApp-Clone/pull/3
@@ -8,7 +8,7 @@ Upload log and 400 for fake images are also waiting for review: https://github.c
 
 ## Next
 1. Review and merge both pull requests (they are independent).
-2. Test with the real AuthHub (see blockers); so far sign-in has only been tested with the mock.
+2. Register the app in the local AuthHub, put its client ID in `frontend/.env` as `EXPO_PUBLIC_AUTH_HUB_CLIENT_ID`, then repeat the real AuthHub test.
 3. Decide on the open questions below.
 
 ## Done recently
@@ -20,6 +20,7 @@ Upload log and 400 for fake images are also waiting for review: https://github.c
 - 2027-01-01: PR 2 merged, photos moved to Cloudinary (48739f6).
 
 ## Open questions / blockers
+- Real AuthHub test failed at sign-up: the local AuthHub answers `Unknown client_id` for `whatsapp-copy_RFKanw6n`, the default in `frontend/src/config/auth.ts`.
 - Real AuthHub only allows the web address `http://localhost:8081`, which its own frontend container uses. Free that port for the test, or allow another address in AuthHub's `ALLOWED_ORIGINS`.
 - AuthHub's `BASE_URL` is its onrender.com address, but `AUTH_HUB_URL` in `backend/.env` is `http://localhost:3000`. The backend checks the token issuer against it, so sign-in will probably be refused until they match (not tested).
 - Delete the two test users and their chat from the real Firebase project and Cloudinary?
