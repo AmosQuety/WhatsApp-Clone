@@ -1,9 +1,9 @@
 # Progress
 
-Last updated: 2027-01-01 16:41
+Last updated: 2027-01-01 16:44
 
 ## Now
-Cloudinary photo uploads tested and working on the real Firebase project. Dev server fix is waiting for review: https://github.com/AmosQuety/WhatsApp-Clone/pull/3
+Cloudinary photo uploads tested and working with real AuthHub, Firebase and Cloudinary; test data removed. Dev server fix is waiting for review: https://github.com/AmosQuety/WhatsApp-Clone/pull/3
 Upload log and 400 for fake images are also waiting for review: https://github.com/AmosQuety/WhatsApp-Clone/pull/4
 
 ## Next
@@ -22,7 +22,6 @@ Upload log and 400 for fake images are also waiting for review: https://github.c
 
 ## Open questions / blockers
 - Real AuthHub only allows the web address `http://localhost:8081`, which its own frontend container uses. Free that port when running the app, or allow another address in AuthHub's `ALLOWED_ORIGINS`.
-- Delete the test users, chats and photos from the real Firebase project and Cloudinary?
 - Backend tests do not start after `npm ci` with npm 11.19 (`jest-util` is skipped as optional); CI passes. Add `jest-util` to devDependencies, or use `npx npm@10 ci`?
 - The web app shows no message when a non-image is picked (`frontend/src/lib/pickImage.ts` doesn't handle the picker's error).
 
