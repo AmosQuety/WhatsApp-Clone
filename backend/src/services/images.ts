@@ -24,6 +24,14 @@ export interface ImageStore {
   save(file: Buffer, opts: { folder: string; mimeType: string }): Promise<SavedImage>;
 }
 
+/** The uploaded file claimed to be an image, but its contents are not one. */
+export class InvalidImageError extends Error {
+  constructor(message = 'The file is not a valid image') {
+    super(message);
+    this.name = 'InvalidImageError';
+  }
+}
+
 /** A long random name, so a photo's address can't be guessed (same idea as before). */
 export const randomName = () => crypto.randomBytes(16).toString('hex');
 
@@ -31,6 +39,10 @@ export const randomName = () => crypto.randomBytes(16).toString('hex');
 export const MAX_IMAGE_SIDE = 2048;
 
 // ---------- Cloudinary ----------
+
+/** Cloudinary also answers 400 for our own mistakes (bad options), so the message is checked too. */
+const isInvalidImage = (error?: { http_code?: number; message?: string }) =>
+  error?.http_code === 400 && /invalid image file/i.test(error.message || '');
 
 export function cloudinaryConfigured(env = process.env) {
   return !!(env.CLOUDINARY_URL || (env.CLOUDINARY_CLOUD_NAME && env.CLOUDINARY_API_KEY && env.CLOUDINARY_API_SECRET));
@@ -63,6 +75,7 @@ export function createCloudinaryStore(env = process.env): ImageStore {
           transformation: [{ width: MAX_IMAGE_SIDE, height: MAX_IMAGE_SIDE, crop: 'limit' }],
         };
         const stream = cloudinary.uploader.upload_stream(options, (error, result?: UploadApiResponse) => {
+          if (isInvalidImage(error)) return reject(new InvalidImageError());
           if (error || !result) return reject(error || new Error('Cloudinary returned no result'));
           resolve({ url: result.secure_url, id: result.public_id });
         });

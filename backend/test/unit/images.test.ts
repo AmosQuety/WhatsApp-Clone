@@ -9,6 +9,7 @@ jest.mock('cloudinary', () => ({
 }));
 
 import {
+  InvalidImageError,
   MAX_IMAGE_SIDE,
   cloudinaryConfigured,
   createCloudinaryStore,
@@ -79,6 +80,17 @@ describe('Cloudinary store', () => {
     fakeUpload({ secure_url: 'https://x', public_id: 'p' });
     await createCloudinaryStore({ ...env, CLOUDINARY_FOLDER: '/prism-dev/' }).save(Buffer.from('i'), { folder: 'status/u', mimeType: 'image/jpeg' });
     expect(uploadStream.mock.calls[0][0].folder).toBe('prism-dev/status/u');
+  });
+
+  it('recognises a file that is not really an image', async () => {
+    fakeUpload(null, { message: 'Invalid image file', http_code: 400 });
+    await expect(createCloudinaryStore(env).save(Buffer.from('i'), { folder: 'f', mimeType: 'image/png' })).rejects.toBeInstanceOf(InvalidImageError);
+  });
+
+  it('does not blame the file for other Cloudinary 400s', async () => {
+    const error = { message: 'Invalid transformation', http_code: 400 };
+    fakeUpload(null, error);
+    await expect(createCloudinaryStore(env).save(Buffer.from('i'), { folder: 'f', mimeType: 'image/png' })).rejects.toBe(error);
   });
 
   it('passes Cloudinary errors on', async () => {

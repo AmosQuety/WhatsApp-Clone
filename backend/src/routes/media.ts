@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { verifyToken, AuthRequest } from '../middleware/auth';
 import { asyncHandler, AppError, parse } from '../utils/errors';
 import { requireMember } from '../services/groups';
-import { getImageStore, getLocalFile } from '../services/images';
+import { InvalidImageError, getImageStore, getLocalFile } from '../services/images';
 
 const router = Router();
 
@@ -62,8 +62,10 @@ router.post(
 
     try {
       const saved = await store.save(req.file.buffer, { folder, mimeType: req.file.mimetype });
+      console.log('Image uploaded:', JSON.stringify({ photoId: saved.id, userId: uid }));
       res.status(200).json({ url: saved.url, path: saved.id });
     } catch (error: any) {
+      if (error instanceof InvalidImageError) throw new AppError("This file isn't a valid image.", 400);
       console.error('Image upload failed:', error?.message || error);
       throw new AppError("Couldn't save the photo. Please try again.", 502);
     }
