@@ -62,6 +62,7 @@ router.post(
 
     try {
       const saved = await store.save(req.file.buffer, { folder, mimeType: req.file.mimetype });
+      console.log('Image uploaded:', JSON.stringify({ photoId: saved.id, userId: uid }));
       res.status(200).json({ url: saved.url, path: saved.id });
     } catch (error: any) {
       if (error instanceof InvalidImageError) throw new AppError("This file isn't a valid image.", 400);
