@@ -1,11 +1,11 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { connectFirestoreEmulator, getFirestore } from 'firebase/firestore';
-import { getStorage } from 'firebase/storage';
 import { Platform } from 'react-native';
 
 /**
  * Firebase web config (these values are public by design; access is controlled
- * by the security rules in backend/firebase.rules).
+ * by the security rules in backend/firebase.rules). Only Auth and Firestore are used:
+ * photos go through the backend to Cloudinary.
  *
  * For local testing against the Firebase emulators, set in frontend/.env:
  *   EXPO_PUBLIC_FIREBASE_EMULATOR_HOST=localhost   (or your computer's LAN IP)
@@ -57,6 +57,5 @@ export function getFirebaseAuth() {
 
 export const db = getFirestore(app);
 if (EMULATOR_HOST) connectFirestoreEmulator(db, EMULATOR_HOST, 8080);
-export const storage = getStorage(app);
 
 export default app;

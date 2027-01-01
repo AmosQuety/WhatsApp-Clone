@@ -59,19 +59,6 @@ export function isStatusActive(expiresAtMs: number, nowMs = Date.now()): boolean
   return expiresAtMs > nowMs;
 }
 
-/** Safe storage file name: keeps the extension, drops anything odd. */
-export function safeFileName(original: string | undefined, fallbackExt = 'jpg'): string {
-  const base = (original || '').split(/[\\/]/).pop() || '';
-  const match = /\.([a-zA-Z0-9]{1,8})$/.exec(base);
-  const ext = (match ? match[1] : fallbackExt).toLowerCase();
-  const stem = base
-    .replace(/\.[^.]*$/, '')
-    .replace(/[^a-zA-Z0-9_-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 40);
-  return `${Date.now()}-${stem || 'file'}.${ext}`;
-}
-
 export type CallStatus = 'ringing' | 'accepted' | 'declined' | 'missed' | 'ended';
 export type CallAction = 'accept' | 'decline' | 'cancel' | 'timeout' | 'end';
 

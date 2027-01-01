@@ -7,7 +7,6 @@ import {
   previewText,
   recipientsOf,
   resolveVisibleTo,
-  safeFileName,
 } from '../../src/lib/chat';
 
 describe('resolveVisibleTo', () => {
@@ -63,14 +62,6 @@ describe('isStatusActive', () => {
   it('expires statuses after their expiry time', () => {
     expect(isStatusActive(2000, 1000)).toBe(true);
     expect(isStatusActive(1000, 1000)).toBe(false);
-  });
-});
-
-describe('safeFileName', () => {
-  it('keeps the extension and strips path and odd characters', () => {
-    const name = safeFileName('../../etc/my photo!.PNG');
-    expect(name).toMatch(/^\d+-my-photo\.png$/);
-    expect(safeFileName(undefined)).toMatch(/^\d+-file\.jpg$/);
   });
 });
 

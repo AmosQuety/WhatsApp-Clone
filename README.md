@@ -26,7 +26,8 @@ It runs on Android, iOS and the web from one Expo app.
 ## How it fits together
 
 ```
-Expo app (frontend/)  ──AuthHub token──▶  Express API (backend/)  ──Admin SDK──▶  Firestore + Storage
+Expo app (frontend/)  ──AuthHub token──▶  Express API (backend/)  ──Admin SDK──▶  Firestore
+                                                    └──secret key──▶  Cloudinary (photos)
         │                                                                          ▲
         └──────── Firebase custom token ─── live, read-only listeners ─────────────┘
 ```
@@ -34,7 +35,9 @@ Expo app (frontend/)  ──AuthHub token──▶  Express API (backend/)  ─�
 - Every **write** goes through the backend, which checks membership and Ghost Mode visibility.
 - The app **reads** Firestore directly for live updates, signed in with a Firebase custom token
   the backend issues. `backend/firebase.rules` only allows queries the app actually makes.
-- Photos are uploaded through the backend to Firebase Storage.
+- Photos go from the app to the backend, which checks who may upload them and then stores
+  them in Cloudinary with the secret key. The app never talks to Cloudinary directly, so
+  Firebase stays on the free Spark plan (Firebase Storage would need the paid Blaze plan).
 
 ## Running it locally
 
@@ -58,7 +61,7 @@ npx expo start              # press w for web, or scan the QR code with Expo Go
 Deploy the Firestore rules and indexes once per project (they changed in this version):
 
 ```bash
-cd backend && npx firebase deploy --only firestore:rules,firestore:indexes,storage --project <your-project-id>
+cd backend && npx firebase deploy --only firestore:rules,firestore:indexes --project <your-project-id>
 ```
 
 If your Firebase project already has chats from the earlier version, run the migration once

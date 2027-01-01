@@ -9,11 +9,12 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "test": "jest test/unit",
-    "test:emulator": "firebase emulators:exec --only firestore,auth,storage --project demo-prism \"jest --runInBand\"",
-    "deploy:rules": "firebase deploy --only firestore:rules,firestore:indexes,storage",
+    "test:emulator": "firebase emulators:exec --only firestore,auth --project demo-prism \"jest --runInBand\"",
+    "deploy:rules": "firebase deploy --only firestore:rules,firestore:indexes",
     "migrate": "ts-node src/migrate.ts"
   },
   "dependencies": {
+    "cloudinary": "^2.12.1",
     "cors": "^2.8.5",
     "dotenv": "^16.3.1",
     "express": "^4.19.2",

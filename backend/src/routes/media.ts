@@ -1,11 +1,10 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
-import { storage } from '../config/firebase';
 import { verifyToken, AuthRequest } from '../middleware/auth';
 import { asyncHandler, AppError, parse } from '../utils/errors';
 import { requireMember } from '../services/groups';
-import { safeFileName } from '../lib/chat';
+import { getImageStore, getLocalFile } from '../services/images';
 
 const router = Router();
 
@@ -27,9 +26,14 @@ const bodySchema = z.object({
 });
 
 /**
- * Uploads an image to Firebase Storage and returns a long-lived read URL.
+ * Uploads an image and returns the address to show it from.
+ *
+ * The app sends the file here; this server checks who may upload it and then passes it
+ * to Cloudinary with the secret key (see services/images.ts). The app never talks to
+ * Cloudinary itself, so nobody can upload to your account without signing in.
+ *
  * - purpose=chat (default) or group-avatar: needs a groupId the caller belongs to.
- * - purpose=avatar or status: stored under the caller's own folder.
+ * - purpose=avatar or status: filed under the caller's own folder.
  */
 router.post(
   '/media/upload',
@@ -51,22 +55,30 @@ router.post(
       folder = `status/${uid}`;
     }
 
-    const fileName = `${folder}/${safeFileName(req.file.originalname)}`;
-    const file = storage.bucket().file(fileName);
-    await file.save(req.file.buffer, {
-      resumable: false,
-      metadata: { contentType: req.file.mimetype, metadata: { uploadedBy: uid } },
-    });
-    let url: string;
-    const emulatorHost = process.env.FIREBASE_STORAGE_EMULATOR_HOST;
-    if (emulatorHost) {
-      // The Storage emulator can't sign URLs; it serves files at this address instead.
-      url = `http://${emulatorHost}/v0/b/${file.bucket.name}/o/${encodeURIComponent(fileName)}?alt=media`;
-    } else {
-      [url] = await file.getSignedUrl({ action: 'read', expires: '03-01-2500' });
+    const store = getImageStore(`${req.protocol}://${req.get('host')}`);
+    if (!store) {
+      throw new AppError('Photo uploads are not set up on the server yet (Cloudinary settings missing).', 503);
     }
-    res.status(200).json({ url, path: fileName });
+
+    try {
+      const saved = await store.save(req.file.buffer, { folder, mimeType: req.file.mimetype });
+      res.status(200).json({ url: saved.url, path: saved.id });
+    } catch (error: any) {
+      console.error('Image upload failed:', error?.message || error);
+      throw new AppError("Couldn't save the photo. Please try again.", 502);
+    }
   })
 );
+
+/** Serves photos kept by the local (dev/test) store. Cloudinary serves its own. */
+router.get('/media/local/*', (req, res) => {
+  const file = getLocalFile((req.params as any)[0]);
+  if (!file) return res.status(404).json({ status: 'error', message: 'Not found' });
+  res.setHeader('Content-Type', file.mimeType);
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  // The web app runs on another port/domain, so let it load these images.
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  res.send(file.data);
+});
 
 export default router;

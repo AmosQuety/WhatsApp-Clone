@@ -16,10 +16,12 @@ export FIREBASE_PROJECT_ID=demo-prism
 export GCLOUD_PROJECT=demo-prism
 export FIRESTORE_EMULATOR_HOST=127.0.0.1:8080
 export FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099
-export FIREBASE_STORAGE_EMULATOR_HOST=127.0.0.1:9199
 export AUTH_HUB_URL=http://127.0.0.1:3000
 export AUTH_HUB_JWKS_URL=http://127.0.0.1:3000/api/v1/oidc/.well-known/jwks.json
 export PUSH_DISABLED=true
+# Photos are kept in the backend's memory instead of Cloudinary for this test.
+export MEDIA_STORE=local
+export PUBLIC_URL=http://127.0.0.1:5000
 
 PIDS=()
 cleanup() {
@@ -42,7 +44,7 @@ wait_for() { # url, name
 }
 
 echo "Starting Firebase emulators..."
-setsid bash -c 'cd backend && exec npx firebase emulators:start --only firestore,auth,storage --project demo-prism' > "$LOGS/emulators.log" 2>&1 &
+setsid bash -c 'cd backend && exec npx firebase emulators:start --only firestore,auth --project demo-prism' > "$LOGS/emulators.log" 2>&1 &
 PIDS+=($!)
 wait_for http://127.0.0.1:8080 "Firestore emulator"
 wait_for http://127.0.0.1:9099 "Auth emulator"

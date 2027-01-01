@@ -150,6 +150,12 @@ async function goHome(u) {
       await (await chooser).setFiles({ name: 'beach.png', mimeType: 'image/png', buffer: png });
       await v(bob.page.getByLabel('Open photo')).waitFor({ timeout: 20000 });
       await v(alice.page.getByLabel('Open photo')).waitFor();
+      // The photo really loads in Bob's browser (not just a placeholder).
+      await bob.page.waitForFunction(
+        () => Array.from(document.images).some((img) => img.src.includes('/media/') && img.complete && img.naturalWidth > 0),
+        null,
+        { timeout: 15000 }
+      );
     });
 
     await step('Bob deletes a message for everyone', async () => {

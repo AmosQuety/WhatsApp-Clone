@@ -27,7 +27,7 @@ Roadmap for **Prism**, a WhatsApp-style messenger with selective visibility (Gho
 
 ## Phase 5: WhatsApp features
 - [x] Read receipts, typing indicator, unread badges, last seen
-- [x] Photos (upload through the backend)
+- [x] Photos (upload through the backend to Cloudinary, so Firebase stays on the free plan)
 - [x] Delete for everyone, copy
 - [x] Status updates for 24 hours with viewers
 - [x] Call signalling and call history
